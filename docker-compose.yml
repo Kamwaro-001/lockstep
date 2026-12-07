@@ -1,25 +1,25 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: wallet_engine_postgres
+    container_name: lockstep_postgres
     environment:
       POSTGRES_USER: job
       POSTGRES_PASSWORD: protection101
-      POSTGRES_DB: wallet_engine_db
+      POSTGRES_DB: lockstep_db
     ports:
       - "5431:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U job -d wallet_engine_db"]
+      test: ["CMD-SHELL", "pg_isready -U job -d lockstep_db"]
       interval: 5s
       timeout: 3s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: wallet_redis
+    container_name: lockstep_redis
     command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "6379:6379"

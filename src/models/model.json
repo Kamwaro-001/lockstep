@@ -1,0 +1,17 @@
+{
+  "rdbms": "postgresql",
+  "host": "127.0.0.1",
+  "port": 5431,
+  "dbname": "lockstep_db",
+  "schema": "public",
+  "user": "job",
+  "password": "protection101",
+  "tables": [],
+  "convert": {
+    "enabled": false,
+    "items": []
+  },
+  "restful_api_controllers": {
+    "enabled": false
+  }
+}

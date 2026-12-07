@@ -10,7 +10,7 @@ int main() {
       "/health",
       [](HttpRequestPtr req) -> Task<HttpResponsePtr> {
         Json::Value body;
-        body["service"] = "wallet-engine";
+        body["service"] = "lockstep";
 
         try {
           auto db = app().getDbClient("primary");
@@ -34,7 +34,7 @@ int main() {
       },
       {Get});
 
-  LOG_INFO << "Wallet engine listening on http://0.0.0.0:8080";
+  LOG_INFO << "Lockstep engine listening on http://0.0.0.0:8080";
   app().run();
   return 0;
 }

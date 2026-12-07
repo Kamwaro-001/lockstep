@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(wallet_engine VERSION 0.1.0 LANGUAGES CXX)
+project(lockstep VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,8 +10,16 @@ find_package(Drogon CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(jwt-cpp CONFIG REQUIRED)
 
+file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS "src/models/*.cc")
 add_executable(${PROJECT_NAME}
     src/main.cc
+    ${MODEL_SOURCES}
+    src/common/crypto.hpp
+    src/common/crypto.cc
+        src/modules/auth/auth_service.cc                     # Slice 1 cc files :)
+#    src/filters/auth_filter.cc
+#    src/modules/auth/auth_service.cc
+#    src/modules/auth/auth_controller.cc
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

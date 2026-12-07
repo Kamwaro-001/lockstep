@@ -12,7 +12,7 @@
       "rdbms": "postgresql",
       "host": "127.0.0.1",
       "port": 5431,
-      "dbname": "wallet_engine_db",
+      "dbname": "lockstep_db",
       "user": "job",
       "passwd": "protection101",
       "is_fast": false,
