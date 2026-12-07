@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "wallet-engine",
+  "version": "0.1.0",
+  "dependencies": [
+    {
+      "name": "drogon",
+      "features": ["postgres", "redis", "ctl"]
+    },
+    "openssl",
+    "jwt-cpp",
+    "gtest"
+  ]
+}

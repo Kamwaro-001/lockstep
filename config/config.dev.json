@@ -1,0 +1,42 @@
+{
+  "listeners": [
+    {
+      "address": "0.0.0.0",
+      "port": 8080,
+      "https": false
+    }
+  ],
+  "db_clients": [
+    {
+      "name": "primary",
+      "rdbms": "postgresql",
+      "host": "127.0.0.1",
+      "port": 5431,
+      "dbname": "wallet_engine_db",
+      "user": "job",
+      "passwd": "protection101",
+      "is_fast": false,
+      "number_of_connections": 4,
+      "timeout": 10.0
+    }
+  ],
+  "redis_clients": [
+    {
+      "name": "default",
+      "host": "127.0.0.1",
+      "port": 6379,
+      "passwd": "",
+      "db": 0,
+      "is_fast": false,
+      "number_of_connections": 2,
+      "timeout": 5.0
+    }
+  ],
+  "app": {
+    "number_of_threads": 2,
+    "log": {
+      "log_level": "DEBUG",
+      "display_local_time": true
+    }
+  }
+}
