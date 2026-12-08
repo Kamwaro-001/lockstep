@@ -26,8 +26,8 @@ namespace lockstep::filters {
         }
 
         const std::string token = auth_header.substr(7);
-        const std::string secret =
-                app().getCustomConfig().get("jwt_secret", "dev-insecure-secret-change-me").asString();
+        const std::string secret = app().getCustomConfig().get("JWT_SECRET", "dev-insecure-secret-change-me").
+                asString();
 
         auto claims = crypto::verifyAccessToken(token, secret);
         if (!claims) {
