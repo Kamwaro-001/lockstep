@@ -12,35 +12,38 @@ find_package(jwt-cpp CONFIG REQUIRED)
 
 file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS "src/models/*.cc")
 add_executable(${PROJECT_NAME}
-    src/main.cc
-    ${MODEL_SOURCES}
-    src/common/crypto.hpp
-    src/common/crypto.cc
+        src/main.cc
+        ${MODEL_SOURCES}
+        src/common/crypto.hpp
+        src/common/crypto.cc
         src/modules/auth/auth_service.cc
         src/modules/auth/auth_controller.hpp
         src/modules/auth/auth_controller.cc
         src/filters/auth_filter.hpp
         src/filters/auth_filter.cc
-        src/common/env.hpp                     # Slice 1 cc files :)
-#    src/filters/auth_filter.cc
-#    src/modules/auth/auth_service.cc
-#    src/modules/auth/auth_controller.cc
+        src/common/env.hpp
+        src/common/money.hpp
+        src/common/money.cc
+        src/filters/rate_limit_filter.hpp
+        src/filters/rate_limit_filter.cc
+        src/filters/idempotency_filter.hpp
+        src/filters/idempotency_filter.cc                     # Slice 1 cc files :)
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    Drogon::Drogon
-    OpenSSL::SSL
-    OpenSSL::Crypto
-    jwt-cpp::jwt-cpp
+        Drogon::Drogon
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        jwt-cpp::jwt-cpp
 )
 
 # Copy dev config to build directory automatically
 configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/config/config.dev.json
-    ${CMAKE_CURRENT_BINARY_DIR}/config.dev.json
-    COPYONLY
+        ${CMAKE_CURRENT_SOURCE_DIR}/config/config.dev.json
+        ${CMAKE_CURRENT_BINARY_DIR}/config.dev.json
+        COPYONLY
 )
