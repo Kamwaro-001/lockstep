@@ -16,7 +16,11 @@ add_executable(${PROJECT_NAME}
     ${MODEL_SOURCES}
     src/common/crypto.hpp
     src/common/crypto.cc
-        src/modules/auth/auth_service.cc                     # Slice 1 cc files :)
+        src/modules/auth/auth_service.cc
+        src/modules/auth/auth_controller.hpp
+        src/modules/auth/auth_controller.cc
+        src/filters/auth_filter.hpp
+        src/filters/auth_filter.cc                     # Slice 1 cc files :)
 #    src/filters/auth_filter.cc
 #    src/modules/auth/auth_service.cc
 #    src/modules/auth/auth_controller.cc

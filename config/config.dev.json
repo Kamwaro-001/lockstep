@@ -1,4 +1,5 @@
 {
+  "jwt_secret": "a5a8993c865f9a73e1570213668061fd6f2ee1be98a929f7b05fcf9ee5a74c89",
   "listeners": [
     {
       "address": "0.0.0.0",

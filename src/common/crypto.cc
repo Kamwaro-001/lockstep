@@ -1,5 +1,6 @@
 #include "common/crypto.hpp"
 #include <jwt-cpp/jwt.h>
+#include <jwt-cpp/traits/open-source-parsers-jsoncpp/traits.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -11,6 +12,8 @@
 
 namespace lockstep::crypto {
     namespace {
+        using JwtJsonTraits = jwt::traits::open_source_parsers_jsoncpp;
+
         // Converts raw binary bytes into a lowercase hexadecimal string
         std::string toHex(const unsigned char *data, size_t len) {
             std::ostringstream oss;
@@ -80,11 +83,11 @@ namespace lockstep::crypto {
                                  const std::string &jwt_secret,
                                  int ttl_seconds) {
         auto now = std::chrono::system_clock::now();
-        return jwt::create()
+        return jwt::create<JwtJsonTraits>()
                 .set_issuer("lockstep")
                 .set_type("JWT")
                 .set_subject(user_id)
-                .set_payload_claim("did", jwt::claim(device_id))
+                .set_payload_claim("did", jwt::basic_claim<JwtJsonTraits>(device_id))
                 .set_issued_at(now)
                 .set_expires_at(now + std::chrono::seconds{ttl_seconds})
                 .sign(jwt::algorithm::hs256{jwt_secret});
@@ -93,11 +96,11 @@ namespace lockstep::crypto {
     std::optional<JwtClaims> verifyAccessToken(const std::string &token,
                                                const std::string &jwt_secret) {
         try {
-            auto verifier = jwt::verify()
+            auto verifier = jwt::verify<JwtJsonTraits>()
                     .allow_algorithm(jwt::algorithm::hs256{jwt_secret})
                     .with_issuer("lockstep");
 
-            auto decoded = jwt::decode(token);
+            auto decoded = jwt::decode<JwtJsonTraits>(token);
             verifier.verify(decoded);
 
             JwtClaims claims;
