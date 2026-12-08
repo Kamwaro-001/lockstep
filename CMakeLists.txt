@@ -27,7 +27,10 @@ add_executable(${PROJECT_NAME}
         src/filters/rate_limit_filter.hpp
         src/filters/rate_limit_filter.cc
         src/filters/idempotency_filter.hpp
-        src/filters/idempotency_filter.cc                     # Slice 1 cc files :)
+        src/filters/idempotency_filter.cc
+        src/modules/ledger/ledger_service.cc
+        src/modules/ledger/ledger_controller.hpp
+        src/modules/ledger/ledger_controller.cc                     # Slice 1 cc files :)
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
