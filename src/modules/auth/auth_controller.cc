@@ -37,7 +37,7 @@ namespace lockstep::auth {
 
     AuthService &AuthController::service() {
         static AuthService instance(
-            app().getCustomConfig().get("jwt_secret", "dev-insecure-secret-change-me").asString());
+            app().getCustomConfig().get("JWT_SECRET", "dev-insecure-secret-change-me").asString());
         return instance;
     }
 
