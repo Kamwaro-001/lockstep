@@ -13,6 +13,21 @@ namespace lockstep::ledger {
     public:
         METHOD_LIST_BEGIN
             ADD_METHOD_TO(
+                LedgerController::createAccount,
+                "/v1/accounts",
+                drogon::Post,
+                "lockstep::filters::AuthFilter",
+                "lockstep::filters::RateLimitFilter");
+
+            ADD_METHOD_TO(
+                LedgerController::reverseTransfer,
+                "/v1/transfers/{1}/reverse",
+                drogon::Post,
+                "lockstep::filters::AuthFilter",
+                "lockstep::filters::RateLimitFilter",
+                "lockstep::filters::IdempotencyFilter");
+
+            ADD_METHOD_TO(
                 LedgerController::createTransfer,
                 "/v1/transfers",
                 drogon::Post,
@@ -34,6 +49,11 @@ namespace lockstep::ledger {
                 "lockstep::filters::AuthFilter",
                 "lockstep::filters::RateLimitFilter");
         METHOD_LIST_END
+
+        drogon::Task<drogon::HttpResponsePtr> createAccount(drogon::HttpRequestPtr req);
+
+        drogon::Task<drogon::HttpResponsePtr> reverseTransfer(
+            drogon::HttpRequestPtr req, std::string transaction_id);
 
         drogon::Task<drogon::HttpResponsePtr> createTransfer(drogon::HttpRequestPtr req);
 

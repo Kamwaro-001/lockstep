@@ -7,18 +7,34 @@
 #include <vector>
 
 namespace lockstep::ledger {
+    struct CreateAccountInput {
+        std::string user_id;
+        std::string name;
+        std::string type;
+        std::string currency{"KES"};
+    };
+
     struct TransferInput {
         std::string actor_user_id;
-        std::string source_account_id;
-        // Provide EITHER destination_account_id (for internal vault moves or explicit account ID)
-        // OR destination_handle (for P2P transfers to @handle's MAIN wallet)
+        // Provide either a user account or an INCOME category as the source.
+        std::optional<std::string> source_account_id;
+        std::optional<std::string> source_category_code;
+        // Provide a user account, @handle's MAIN wallet, or an EXPENSE category as destination.
         std::optional<std::string> destination_account_id;
         std::optional<std::string> destination_handle;
+        std::optional<std::string> destination_category_code;
         int64_t amount_minor{0};
         std::string currency{"KES"};
         std::string reference;
         std::string idempotency_key;
         std::string pin; // Required when transferring out of a user-owned account
+    };
+
+    struct ReversalResult {
+        std::string reversal_transaction_id;
+        std::string original_transaction_id;
+        std::string original_status;
+        std::string created_at;
     };
 
     struct TransferResult {
@@ -54,9 +70,17 @@ namespace lockstep::ledger {
 
     class LedgerService {
     public:
+        drogon::Task<AccountSummary> createAccount(const CreateAccountInput &in);
+
         // Executes an atomic double-entry transfer with deterministic UUID row locking
         // and transactional outbox event emission.
         drogon::Task<TransferResult> executeTransfer(const TransferInput &in);
+
+        drogon::Task<ReversalResult> reverseTransfer(
+            const std::string &actor_user_id,
+            const std::string &transaction_id,
+            const std::string &reason,
+            const std::string &pin);
 
         // Lists all active accounts belonging to a user
         drogon::Task<std::vector<AccountSummary> > getUserAccounts(const std::string &user_id);

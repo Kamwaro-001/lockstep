@@ -33,7 +33,7 @@ namespace lockstep::auth {
         std::string device_id;
         std::string access_token;
         std::string refresh_token;
-        int expires_in{900}; // 15 minutes
+        int expires_in{3600}; // one hour :)
     };
 
     class AuthService {

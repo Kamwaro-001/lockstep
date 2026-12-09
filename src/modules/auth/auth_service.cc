@@ -46,9 +46,9 @@ namespace lockstep::auth {
             .user_id = user_id,
             .main_account_id = main_account_id,
             .device_id = device_id,
-            .access_token = crypto::issueAccessToken(user_id, device_id, jwt_secret_, 900),
+            .access_token = crypto::issueAccessToken(user_id, device_id, jwt_secret_, 3600),
             .refresh_token = raw_refresh,
-            .expires_in = 900
+            .expires_in = 3600
         };
     }
 
@@ -98,9 +98,9 @@ namespace lockstep::auth {
             .user_id = user_id,
             .main_account_id = main_account_id,
             .device_id = device_id,
-            .access_token = crypto::issueAccessToken(user_id, device_id, jwt_secret_, 900),
+            .access_token = crypto::issueAccessToken(user_id, device_id, jwt_secret_, 3600),
             .refresh_token = raw_refresh,
-            .expires_in = 900
+            .expires_in = 3600
         };
     }
 
@@ -149,9 +149,9 @@ namespace lockstep::auth {
             .user_id = user_id,
             .main_account_id = "",
             .device_id = device_id,
-            .access_token = crypto::issueAccessToken(user_id, device_id, jwt_secret_, 900),
+            .access_token = crypto::issueAccessToken(user_id, device_id, jwt_secret_, 3600),
             .refresh_token = next_raw,
-            .expires_in = 900
+            .expires_in = 3600
         };
     }
 } // namespace lockstep::auth

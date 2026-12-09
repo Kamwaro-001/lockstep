@@ -24,7 +24,7 @@ namespace lockstep::crypto {
     std::string issueAccessToken(const std::string &user_id,
                                  const std::string &device_id,
                                  const std::string &jwt_secret,
-                                 int ttl_seconds = 900);
+                                 int ttl_seconds = 3600);
 
     // Returns std::nullopt if signature is invalid or token is expired
     std::optional<JwtClaims> verifyAccessToken(const std::string &token,
