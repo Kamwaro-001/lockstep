@@ -1,0 +1,673 @@
+openapi: 3.1.0
+info:
+  title: Lockstep API
+  version: 1.0.0
+  description: |
+    HTTP API for authentication, accounts, transfers, and ledger entries.
+    Amounts are expressed in minor currency units (for example, 85000 KES is
+    formatted as KES 850.00).
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Accounts
+  - name: Transfers
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Check service and dependency health
+      responses:
+        "200":
+          description: Health-check response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /v1/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a user and their first device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: User, main account, and device were created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: Handle, email, or phone is already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate a user and register or refresh a device binding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: New access and refresh tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Rotate a single-use refresh token
+      description: Reuse of a rotated refresh token revokes its token family.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        "200":
+          description: Replacement token pair
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/accounts:
+    get:
+      tags: [Accounts]
+      summary: List the authenticated user's accounts
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+      responses:
+        "200":
+          description: User accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Account"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Accounts]
+      summary: Create a VAULT or EXTERNAL account
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAccountRequest"
+      responses:
+        "201":
+          description: Account created with a zero balance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: Account input is invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/accounts/{account_id}/entries:
+    get:
+      tags: [Accounts]
+      summary: List ledger entries for an account
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: account_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            example: "11d33cd0-c967-467d-9382-872928636ba4"
+        - name: limit
+          in: query
+          required: false
+          description: Page size, clamped by the API to 1–100.
+          schema:
+            type: integer
+            default: 20
+            example: 20
+        - name: offset
+          in: query
+          required: false
+          description: Non-negative number of entries to skip.
+          schema:
+            type: integer
+            default: 0
+            example: 0
+      responses:
+        "200":
+          description: Ledger entries in reverse chronological order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account_id, entries]
+                properties:
+                  account_id:
+                    type: string
+                    format: uuid
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LedgerEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The account does not belong to the authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/transfers:
+    post:
+      tags: [Transfers]
+      summary: Post a transfer, income, or expense
+      description: |
+        Supply exactly one source and exactly one destination. Use
+        `source_category_code` for income, with the user's account as the
+        destination. Use `destination_category_code` for an expense, with the
+        user's account as the source. A handle destination resolves to the
+        recipient's MAIN account.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferRequest"
+            examples:
+              expense:
+                summary: Record an expense
+                value:
+                  source_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                  destination_category_code: FOOD
+                  amount_minor: 85000
+                  currency: KES
+                  reference: Java House lunch
+                  pin: "4829"
+              income:
+                summary: Record income
+                value:
+                  source_category_code: SALARY
+                  destination_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                  amount_minor: 15000000
+                  currency: KES
+                  reference: December payout
+                  pin: "4829"
+      responses:
+        "201":
+          description: Transaction posted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: PIN or account authorization failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Account or recipient was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: An identical request is currently being processed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Transfer failed a business rule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/transfers/{transaction_id}/reverse:
+    post:
+      tags: [Transfers]
+      summary: Reverse an eligible transaction
+      description: |
+        Only the transaction initiator can reverse a posted transaction.
+        Reversals require the user's PIN and fail if the credited account
+        cannot cover the clawback without overdraft.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: transaction_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin:
+                  type: string
+                reason:
+                  type: string
+                  default: ""
+      responses:
+        "201":
+          description: Transaction reversed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReversalResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: PIN or transaction authorization failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Transaction was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: An identical request is currently being processed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Transaction cannot be reversed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    DeviceSignature:
+      name: X-Device-Signature
+      in: header
+      required: true
+      description: Lowercase hex HMAC-SHA256 signature of `METHOD:PATH:TIMESTAMP`.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+    DeviceTimestamp:
+      name: X-Timestamp
+      in: header
+      required: true
+      description: Timestamp string included in the device signature payload.
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Replays the saved status and JSON response for the same key and request body for 24 hours.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    ValidationError:
+      description: Request is missing required fields or has invalid input
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Authentication or token validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        retry_after_seconds:
+          type: integer
+      required: [error]
+    HealthResponse:
+      type: object
+      required: [service, postgres, redis]
+      properties:
+        service:
+          type: string
+          example: lockstep
+        postgres:
+          type: string
+          description: "up on success; otherwise a database error description."
+        redis:
+          type: string
+          description: "PONG on success; otherwise a Redis error description."
+    RegisterRequest:
+      type: object
+      required: [email, handle, password, pin, device_fp, device_key]
+      properties:
+        email:
+          type: string
+          format: email
+        handle:
+          type: string
+        phone:
+          type: string
+          default: ""
+        password:
+          type: string
+          writeOnly: true
+        pin:
+          type: string
+          writeOnly: true
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          default: KES
+        device_fp:
+          type: string
+        device_key:
+          type: string
+          writeOnly: true
+          description: Device key used to create request signatures.
+        device_name:
+          type: string
+          default: Unknown Device
+    LoginRequest:
+      type: object
+      required: [identifier, password, device_fp, device_key]
+      properties:
+        identifier:
+          type: string
+          description: Registered email or handle.
+        password:
+          type: string
+          writeOnly: true
+        device_fp:
+          type: string
+        device_key:
+          type: string
+          writeOnly: true
+        device_name:
+          type: string
+          default: Unknown Device
+    AuthTokens:
+      type: object
+      required: [user_id, device_id, access_token, refresh_token, expires_in]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        main_account_id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          format: uuid
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        expires_in:
+          type: integer
+          description: Access-token lifetime in seconds (currently 3600).
+          example: 3600
+    CreateAccountRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        type:
+          type: string
+          enum: [VAULT, EXTERNAL]
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          default: KES
+    Account:
+      type: object
+      required: [id, name, type, currency, balance_minor, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          type: string
+        currency:
+          type: string
+        balance_minor:
+          type: integer
+          format: int64
+        formatted_balance:
+          type: string
+        status:
+          type: string
+          example: ACTIVE
+    TransferRequest:
+      type: object
+      description: Provide exactly one source field and exactly one destination field.
+      required: [amount_minor, pin]
+      properties:
+        source_account_id:
+          type: string
+          format: uuid
+          description: Use for a transfer or expense from a user-owned account.
+        source_category_code:
+          type: string
+          maxLength: 40
+          description: Income category code, for example SALARY.
+        destination_account_id:
+          type: string
+          format: uuid
+        destination_handle:
+          type: string
+          description: Resolves to the recipient's MAIN account.
+        destination_category_code:
+          type: string
+          maxLength: 40
+          description: Expense category code, for example FOOD.
+        amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          default: KES
+        reference:
+          type: string
+          default: ""
+        pin:
+          type: string
+          writeOnly: true
+    TransferResponse:
+      type: object
+      required:
+        - transaction_id
+        - status
+        - source_account_id
+        - destination_account_id
+        - amount_minor
+        - formatted_amount
+        - currency
+        - source_balance_after
+        - destination_balance_after
+        - created_at
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          example: POSTED
+        source_account_id:
+          type: string
+          format: uuid
+        destination_account_id:
+          type: string
+          format: uuid
+        amount_minor:
+          type: integer
+          format: int64
+        formatted_amount:
+          type: string
+          example: KES 850.00
+        currency:
+          type: string
+        source_balance_after:
+          type: integer
+          format: int64
+        destination_balance_after:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+    ReversalResponse:
+      type: object
+      required: [reversal_transaction_id, original_transaction_id, original_status, created_at]
+      properties:
+        reversal_transaction_id:
+          type: string
+          format: uuid
+        original_transaction_id:
+          type: string
+          format: uuid
+        original_status:
+          type: string
+          example: REVERSED
+        created_at:
+          type: string
+          format: date-time
+    LedgerEntry:
+      type: object
+      required:
+        - id
+        - transaction_id
+        - direction
+        - amount_minor
+        - balance_after_minor
+        - reference
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        transaction_id:
+          type: string
+          format: uuid
+        direction:
+          type: string
+          enum: [DEBIT, CREDIT]
+        amount_minor:
+          type: integer
+          format: int64
+        balance_after_minor:
+          type: integer
+          format: int64
+        reference:
+          type: string
+        created_at:
+          type: string
+          format: date-time

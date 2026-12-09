@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <array>
+#include <string_view>
 #include <drogon/drogon.h>
 #include <json/json.h>
 #include "common/env.hpp"
@@ -5,11 +8,69 @@
 using namespace drogon;
 using namespace lockstep::config;
 
+namespace {
+    constexpr std::array<std::string_view, 1> kAllowedOrigins{
+        "http://localhost:4200"
+    };
+
+    bool isAllowedOrigin(std::string_view origin) {
+        return std::find(kAllowedOrigins.begin(), kAllowedOrigins.end(), origin) !=
+               kAllowedOrigins.end();
+    }
+
+    void addCorsHeaders(const std::string &origin, const HttpResponsePtr &response) {
+        response->addHeader("Access-Control-Allow-Origin", origin);
+        response->addHeader("Vary", "Origin");
+        response->addHeader("Access-Control-Expose-Headers", "X-Idempotent-Replayed");
+    }
+
+    HttpResponsePtr handleCorsPreflight(const HttpRequestPtr &request) {
+        if (request->method() != Options) {
+            return nullptr;
+        }
+
+        const std::string origin = request->getHeader("origin");
+        auto response = HttpResponse::newHttpResponse(k204NoContent, CT_NONE);
+        if (origin.empty()) {
+            return response;
+        }
+        if (!isAllowedOrigin(origin)) {
+            return HttpResponse::newHttpResponse(k403Forbidden, CT_NONE);
+        }
+
+        const std::string requestedMethod =
+            request->getHeader("access-control-request-method");
+        if (!requestedMethod.empty() &&
+            requestedMethod != "GET" &&
+            requestedMethod != "POST") {
+            return HttpResponse::newHttpResponse(k405MethodNotAllowed, CT_NONE);
+        }
+
+        response->addHeader("Access-Control-Allow-Origin", origin);
+        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        response->addHeader(
+            "Access-Control-Allow-Headers",
+            "Authorization, Content-Type, Idempotency-Key");
+        response->addHeader("Access-Control-Max-Age", "600");
+        response->addHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
+        return response;
+    }
+}
+
 int main() {
     loadDotEnv();
 
     // 1. Load non-secret runtime settings (port, threads, log level)
     app().loadConfigFile("config.dev.json");
+
+    app().registerSyncAdvice(handleCorsPreflight);
+    app().registerPreSendingAdvice([](const HttpRequestPtr &request, const HttpResponsePtr &response) {
+        if (request->method() == Options ||
+            !isAllowedOrigin(request->getHeader("origin"))) {
+            return;
+        }
+        addCorsHeaders(request->getHeader("origin"), response);
+    });
 
     // 2. Inject JWT secret from environment (fail fast if missing)
     app().getCustomConfig().get("JWT_SECRET", "default") = requireEnv("JWT_SECRET");
