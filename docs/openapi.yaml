@@ -3,9 +3,9 @@ info:
   title: Lockstep API
   version: 1.0.0
   description: |
-    HTTP API for authentication, accounts, transfers, and ledger entries.
-    Amounts are expressed in minor currency units (for example, 85000 KES is
-    formatted as KES 850.00).
+    HTTP API for authentication, accounts, transfers, ledger entries, and
+    payment links. Amounts are expressed in minor currency units (for example,
+    85000 KES is formatted as KES 850.00).
 servers:
   - url: http://localhost:8080
     description: Local development server
@@ -14,6 +14,7 @@ tags:
   - name: Authentication
   - name: Accounts
   - name: Transfers
+  - name: Payment Links
 paths:
   /health:
     get:
@@ -365,6 +366,245 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /v1/links:
+    post:
+      tags: [Payment Links]
+      summary: Create a payment link
+      description: |
+        The destination account must belong to the authenticated user and be
+        active. Currency is inherited from that account. Omit `amount_minor`
+        for an open-amount link; the payer must then supply the amount.
+        `expires_in_seconds` defaults to 86400 and is limited to 60–31536000.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePaymentLinkRequest"
+            examples:
+              fixedAmount:
+                summary: Create a one-time fixed-amount link
+                value:
+                  destination_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                  title: Invoice 1042
+                  amount_minor: 125000
+                  max_uses: 1
+                  expires_in_seconds: 86400
+              openAmount:
+                summary: Create an unlimited open-amount link
+                value:
+                  destination_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                  title: General contribution
+                  expires_in_seconds: 604800
+      responses:
+        "201":
+          description: Payment link created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatePaymentLinkResponse"
+        "400":
+          description: Invalid request body or missing idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Destination account is not owned by the caller or is inactive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "500":
+          description: Unexpected payment-link service error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+
+  /v1/links/{id}:
+    delete:
+      tags: [Payment Links]
+      summary: Revoke a payment link
+      description: Only the creator can revoke an active link. Use its UUID, not its short code.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            example: "18c231d9-79ea-48bc-8234-5683e23aa474"
+      responses:
+        "200":
+          description: Link revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokePaymentLinkResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Caller does not own the link
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "404":
+          description: Link was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "409":
+          description: Link is not active
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "500":
+          description: Unexpected payment-link service error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+
+  /p/{code}:
+    get:
+      tags: [Payment Links]
+      summary: Resolve a short payment link
+      description: |
+        Public endpoint, limited to 30 requests per minute per route and caller.
+        Active links redirect to `CHECKOUT_SPA_BASE_URL/pay/{code}`. Expired,
+        exhausted, and revoked links return 410.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 11
+            pattern: "^[0-9A-Za-z]{1,11}$"
+      responses:
+        "302":
+          description: Redirect to the checkout SPA
+          headers:
+            Location:
+              description: Checkout URL for this payment link
+              schema:
+                type: string
+                format: uri
+        "404":
+          description: Link was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "410":
+          description: Link has expired, been exhausted, or been revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Unexpected payment-link service error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+
+  /p/{code}/pay:
+    post:
+      tags: [Payment Links]
+      summary: Pay a payment link
+      description: |
+        Requires the payer's transaction PIN and a source account they own.
+        For a fixed-amount link, `amount_minor` may be omitted or must match the
+        link amount. For an open-amount link it is required and must be positive.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 11
+            pattern: "^[0-9A-Za-z]{1,11}$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayPaymentLinkRequest"
+            examples:
+              fixedAmount:
+                summary: Pay a fixed amount
+                value:
+                  source_account_id: "fd2e705f-60a7-4276-8ca1-7f86e7925f7c"
+                  pin: "4829"
+                  amount_minor: 125000
+              openAmount:
+                summary: Pay an open-amount link
+                value:
+                  source_account_id: "fd2e705f-60a7-4276-8ca1-7f86e7925f7c"
+                  pin: "4829"
+                  amount_minor: 25000
+      responses:
+        "201":
+          description: Payment settled and link usage recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayPaymentLinkResponse"
+        "400":
+          description: Invalid request body or missing idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Link was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "409":
+          description: Link is inactive or its maximum uses have been reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "500":
+          description: Unexpected payment-link service error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+
 components:
   securitySchemes:
     BearerAuth:
@@ -426,6 +666,22 @@ components:
         retry_after_seconds:
           type: integer
       required: [error]
+    LinkError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+    LinkEndpointError:
+      oneOf:
+        - $ref: "#/components/schemas/Error"
+        - $ref: "#/components/schemas/LinkError"
     HealthResponse:
       type: object
       required: [service, postgres, redis]
@@ -640,6 +896,100 @@ components:
         created_at:
           type: string
           format: date-time
+    CreatePaymentLinkRequest:
+      type: object
+      required: [destination_account_id, title]
+      properties:
+        destination_account_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+          minimum: 1
+          description: Omit or set null to create an open-amount link.
+        max_uses:
+          type: [integer, "null"]
+          minimum: 1
+          description: Omit or set null for unlimited uses.
+        expires_in_seconds:
+          type: integer
+          minimum: 60
+          maximum: 31536000
+          default: 86400
+    CreatePaymentLinkResponse:
+      type: object
+      required: [link_id, code, short_url, status, expires_at, currency, amount_minor]
+      properties:
+        link_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          maxLength: 11
+        short_url:
+          type: string
+          format: uri
+        status:
+          type: string
+          enum: [ACTIVE, EXHAUSTED, EXPIRED, REVOKED]
+        expires_at:
+          type: string
+          format: date-time
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+    RevokePaymentLinkResponse:
+      type: object
+      required: [link_id, status]
+      properties:
+        link_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [REVOKED]
+    PayPaymentLinkRequest:
+      type: object
+      required: [source_account_id, pin]
+      properties:
+        source_account_id:
+          type: string
+          format: uuid
+        pin:
+          type: string
+          writeOnly: true
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+          minimum: 1
+          description: Required for open-amount links.
+    PayPaymentLinkResponse:
+      type: object
+      required: [transaction_id, link_status, settled_amount_minor, currency, remaining_uses]
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+        link_status:
+          type: string
+          enum: [ACTIVE, EXHAUSTED, EXPIRED, REVOKED]
+        settled_amount_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        remaining_uses:
+          type: [integer, "null"]
+          description: Null when the link has unlimited uses.
     LedgerEntry:
       type: object
       required:

@@ -16,6 +16,10 @@ The local server listens at `http://localhost:8080`.
 | `GET` | `/v1/accounts/{account_id}/entries` | List account ledger entries | Bearer JWT + device signature |
 | `POST` | `/v1/transfers` | Post a transfer, income, or expense | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/transfers/{transaction_id}/reverse` | Reverse an eligible transaction | Bearer JWT + device signature + idempotency key |
+| `POST` | `/v1/links` | Create a payment link | Bearer JWT + device signature + idempotency key |
+| `DELETE` | `/v1/links/{id}` | Revoke one of your payment links | Bearer JWT + device signature |
+| `GET` | `/p/{code}` | Resolve a payment link and redirect to checkout | None |
+| `POST` | `/p/{code}/pay` | Pay a payment link | Bearer JWT + device signature + idempotency key |
 
 ## Authenticated requests
 
@@ -155,8 +159,106 @@ path:
 
 Sign `POST:/v1/transfers/<TRANSACTION_UUID>/reverse:<TIMESTAMP>`.
 
+## Payment links
+
+Creating a link requires a destination account owned by the caller. The link's
+currency is inherited from that account. `amount_minor` is optional: omit it to
+create an open-amount link, for which the payer must supply an amount when
+paying. `max_uses` is optional; omit it for unlimited uses. `expires_in_seconds`
+defaults to 86400 and must be between 60 and 31536000. Creation and payment
+require an `Idempotency-Key`; the same key can only be reused with the same
+request body.
+
+The public resolve endpoint redirects active links with HTTP 302 to
+`CHECKOUT_SPA_BASE_URL/pay/{code}`. Missing links return 404, and expired,
+exhausted, or revoked links return 410.
+
+Create a fixed-amount link. In Yaak, use the JSON object's `method`, `url`,
+`headers`, and `body` values for the request:
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/links",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "c0ccfab8-c122-4c64-bc93-ea6db7d2ca11",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "destination_account_id": "<DESTINATION_ACCOUNT_UUID>",
+    "title": "Invoice 1042",
+    "amount_minor": 125000,
+    "max_uses": 1,
+    "expires_in_seconds": 86400
+  }
+}
+```
+
+Sign `POST:/v1/links:<TIMESTAMP>`. The response contains `link_id`, `code`,
+`short_url`, `status`, `expires_at`, `currency`, and `amount_minor`.
+
+Resolve a link without authentication; this follows the redirect in clients
+that automatically follow HTTP redirects:
+
+```json
+{
+  "method": "GET",
+  "url": "http://localhost:8080/p/<LINK_CODE>",
+  "headers": {},
+  "body": null
+}
+```
+
+Pay a fixed-amount link. Supply the payer's source account and transaction PIN.
+For an open-amount link, include a positive `amount_minor`:
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/p/<LINK_CODE>/pay",
+  "headers": {
+    "Authorization": "Bearer <PAYER_ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "3a0cdd9d-868e-4e16-96e2-7e5df9238468",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "source_account_id": "<PAYER_ACCOUNT_UUID>",
+    "pin": "<TRANSACTION_PIN>",
+    "amount_minor": 125000
+  }
+}
+```
+
+Sign `POST:/p/<LINK_CODE>/pay:<TIMESTAMP>`. The successful response contains
+`transaction_id`, `link_status`, `settled_amount_minor`, `currency`, and
+`remaining_uses` (`null` for unlimited-use links).
+
+Revoke a link using its `link_id` (not its short code):
+
+```json
+{
+  "method": "DELETE",
+  "url": "http://localhost:8080/v1/links/<LINK_UUID>",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>"
+  },
+  "body": null
+}
+```
+
+Sign `DELETE:/v1/links/<LINK_UUID>:<TIMESTAMP>`. Only the creator can revoke
+an active link. A successful response contains `link_id` and `status: REVOKED`.
+
 ## CORS
 
 The development server allows browser requests from `http://localhost:4200`.
-Preflight requests allow `GET` and `POST` with `Authorization`, `Content-Type`,
-and `Idempotency-Key` headers.
+Preflight requests allow `GET`, `POST`, and `DELETE` with `Authorization`,
+`Content-Type`, `Idempotency-Key`, `X-Device-Signature`, and `X-Timestamp`
+headers.

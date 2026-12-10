@@ -4,6 +4,8 @@
 #include <drogon/drogon.h>
 #include <json/json.h>
 #include "common/env.hpp"
+#include "modules/ledger/ledger_service.hpp"
+#include "modules/shortener/link_controller.hpp"
 
 using namespace drogon;
 using namespace lockstep::config;
@@ -42,15 +44,16 @@ namespace {
             request->getHeader("access-control-request-method");
         if (!requestedMethod.empty() &&
             requestedMethod != "GET" &&
-            requestedMethod != "POST") {
+            requestedMethod != "POST" &&
+            requestedMethod != "DELETE") {
             return HttpResponse::newHttpResponse(k405MethodNotAllowed, CT_NONE);
         }
 
         response->addHeader("Access-Control-Allow-Origin", origin);
-        response->addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        response->addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         response->addHeader(
             "Access-Control-Allow-Headers",
-            "Authorization, Content-Type, Idempotency-Key");
+            "Authorization, Content-Type, Idempotency-Key, X-Device-Signature, X-Timestamp");
         response->addHeader("Access-Control-Max-Age", "600");
         response->addHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
         return response;
@@ -109,6 +112,24 @@ int main() {
         5.0, // timeout (seconds)
         static_cast<unsigned int>(getEnvIntOr("REDIS_DB", 0))
     );
+
+    auto ledger_service = std::make_shared<lockstep::ledger::LedgerService>();
+    auto link_service =
+        std::make_shared<std::shared_ptr<lockstep::shortener::LinkService>>();
+    app().registerController(
+        std::make_shared<lockstep::shortener::LinkController>(link_service));
+    app().registerBeginningAdvice([link_service, ledger_service] {
+        auto db_client = app().getDbClient("primary");
+        auto redis_client = app().getRedisClient("default");
+        auto link_repo = std::make_shared<lockstep::shortener::LinkRepository>(db_client);
+        *link_service = std::make_shared<lockstep::shortener::LinkService>(
+            db_client,
+            link_repo,
+            redis_client,
+            ledger_service,
+            getEnvOr("SHORT_BASE_URL", "http://localhost:8080"),
+            getEnvOr("CHECKOUT_SPA_BASE_URL", "http://localhost:4200"));
+    });
 
     // 5. Health check endpoint
     app().registerHandler(
