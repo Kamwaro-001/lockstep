@@ -2,6 +2,7 @@
 
 #include <drogon/drogon.h>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -72,9 +73,11 @@ namespace lockstep::ledger {
     public:
         drogon::Task<AccountSummary> createAccount(const CreateAccountInput &in);
 
-        // Executes an atomic double-entry transfer with deterministic UUID row locking
-        // and transactional outbox event emission.
-        drogon::Task<TransferResult> executeTransfer(const TransferInput &in);
+        // Executes a double-entry transfer with deterministic UUID row locking and
+        // transactional outbox emission. Uses the supplied transaction when provided.
+        drogon::Task<TransferResult> executeTransfer(
+            const TransferInput &in,
+            std::shared_ptr<drogon::orm::Transaction> transaction = nullptr);
 
         drogon::Task<ReversalResult> reverseTransfer(
             const std::string &actor_user_id,

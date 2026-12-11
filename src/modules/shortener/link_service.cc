@@ -351,7 +351,7 @@ namespace lockstep::shortener {
                 .pin = req.pin
             };
             try {
-                transfer_res = co_await ledger_->executeTransfer(transfer_req);
+                transfer_res = co_await ledger_->executeTransfer(transfer_req, tx);
             } catch (const DomainException &) {
                 throw;
             } catch (const std::exception &error) {

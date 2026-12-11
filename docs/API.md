@@ -16,6 +16,12 @@ The local server listens at `http://localhost:8080`.
 | `GET` | `/v1/accounts/{account_id}/entries` | List account ledger entries | Bearer JWT + device signature |
 | `POST` | `/v1/transfers` | Post a transfer, income, or expense | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/transfers/{transaction_id}/reverse` | Reverse an eligible transaction | Bearer JWT + device signature + idempotency key |
+| `POST` | `/v1/ious` | Create an IOU | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/ious` | List IOUs; optionally filter with `?status=OPEN&direction=LENT` | Bearer JWT + device signature |
+| `GET` | `/v1/ious/{id}` | Get an IOU | Bearer JWT + device signature |
+| `POST` | `/v1/ious/{id}/repay` | Record a wallet or external-cash repayment | Bearer JWT + device signature + idempotency key |
+| `POST` | `/v1/ious/{id}/write-off` | Write off an IOU | Bearer JWT + device signature + idempotency key |
+| `POST` | `/v1/splits` | Create a bill split and participant IOUs | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/links` | Create a payment link | Bearer JWT + device signature + idempotency key |
 | `GET` | `/v1/links` | List the caller's payment links; optionally filter with `?status=ACTIVE` | Bearer JWT + device signature |
 | `DELETE` | `/v1/links/{id}` | Revoke one of your payment links | Bearer JWT + device signature |
@@ -161,6 +167,317 @@ path:
 
 Sign `POST:/v1/transfers/<TRANSACTION_UUID>/reverse:<TIMESTAMP>`.
 
+## IOUs and bill splits
+
+Amounts are positive integers in minor currency units. `currency` defaults to
+`KES`. `direction` is from the owner's perspective: `LENT` means the owner is
+the lender; `BORROWED` means the owner borrowed from the counterparty. Provide
+exactly one counterparty identifier (`counterparty_handle` or `external_name`).
+Timestamps such as `due_at` use ISO 8601 format.
+
+All mutation requests require an `Idempotency-Key` (1–128 characters). Sign
+each request using its concrete path, including any IOU ID. Authenticated
+requests require `Authorization`, `X-Timestamp`, and `X-Device-Signature` as
+described above.
+
+### Create an IOU
+
+`generate_payment_link` defaults to `false` and is valid only for `LENT` IOUs.
+If enabled, `destination_account_id` can select an account owned by the caller
+with matching currency; otherwise the caller's MAIN account is used.
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/ious",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "aa23e7fd-f8fd-4a55-9fe4-70de6243be14",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "direction": "LENT",
+    "counterparty_handle": "@sam",
+    "amount_minor": 125000,
+    "currency": "KES",
+    "title": "Shared rent",
+    "notes": "January rent",
+    "due_at": "2027-01-15T00:00:00Z",
+    "generate_payment_link": true,
+    "destination_account_id": "<OWNED_ACCOUNT_UUID>"
+  }
+}
+```
+
+Sign `POST:/v1/ious:<TIMESTAMP>`. The successful response is HTTP 201:
+
+```json
+{
+  "id": "<IOU_UUID>",
+  "owner_user_id": "<OWNER_USER_UUID>",
+  "split_id": null,
+  "counterparty_user_id": "<COUNTERPARTY_USER_UUID>",
+  "external_name": null,
+  "direction": "LENT",
+  "status": "OPEN",
+  "title": "Shared rent",
+  "notes": "January rent",
+  "total_minor": 125000,
+  "paid_minor": 0,
+  "remaining_minor": 125000,
+  "currency": "KES",
+  "payment_link_id": "<PAYMENT_LINK_UUID>",
+  "payment_link": {
+    "link_id": "<PAYMENT_LINK_UUID>",
+    "code": "<LINK_CODE>",
+    "short_url": "http://localhost:8080/p/<LINK_CODE>",
+    "status": "ACTIVE",
+    "expires_at": "2027-01-15T00:00:00+00:00",
+    "amount_minor": 125000,
+    "currency": "KES"
+  },
+  "due_at": "2027-01-15T00:00:00+00:00",
+  "settled_at": null,
+  "written_off_at": null,
+  "created_at": "<TIMESTAMP>",
+  "updated_at": "<TIMESTAMP>"
+}
+```
+
+When no payment link is generated, both `payment_link_id` and `payment_link`
+are `null`. `GET /v1/ious/{id}` returns this IOU shape, with `payment_link`
+currently `null`. Only the owner or registered counterparty can fetch it.
+
+### List IOUs
+
+`status` may be `OPEN`, `PARTIALLY_PAID`, `SETTLED`, or `WRITTEN_OFF`.
+`direction` may be `LENT` or `BORROWED`. Both filters are optional:
+
+```json
+{
+  "method": "GET",
+  "url": "http://localhost:8080/v1/ious?status=OPEN&direction=LENT",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>"
+  },
+  "body": null
+}
+```
+
+Sign `GET:/v1/ious:<TIMESTAMP>` (the query string is not signed). The HTTP 200
+response is an object containing `items`, an array of IOUs in the shape above:
+
+```json
+{
+  "items": [
+    {
+      "id": "<IOU_UUID>",
+      "owner_user_id": "<OWNER_USER_UUID>",
+      "split_id": null,
+      "counterparty_user_id": "<COUNTERPARTY_USER_UUID>",
+      "external_name": null,
+      "direction": "LENT",
+      "status": "OPEN",
+      "title": "Shared rent",
+      "notes": null,
+      "total_minor": 125000,
+      "paid_minor": 0,
+      "remaining_minor": 125000,
+      "currency": "KES",
+      "payment_link_id": null,
+      "payment_link": null,
+      "due_at": null,
+      "settled_at": null,
+      "written_off_at": null,
+      "created_at": "<TIMESTAMP>",
+      "updated_at": "<TIMESTAMP>"
+    }
+  ]
+}
+```
+
+### Record a repayment
+
+For `WALLET_TRANSFER`, only the borrower can initiate payment. Include the
+borrower's source account in the body and transaction PIN in the
+`X-Transaction-Pin` header. The destination account is optional and defaults
+to the lender's MAIN account. For `EXTERNAL_CASH`, only the IOU owner can
+record an off-platform payment; no transaction PIN or account is required.
+
+Wallet repayment:
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/ious/<IOU_UUID>/repay",
+  "headers": {
+    "Authorization": "Bearer <BORROWER_ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "X-Transaction-Pin": "<TRANSACTION_PIN>",
+    "Idempotency-Key": "be771b17-857c-4746-a6cb-e63e7f3698ee",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "amount_minor": 25000,
+    "settlement_mode": "WALLET_TRANSFER",
+    "source_account_id": "<BORROWER_ACCOUNT_UUID>"
+  }
+}
+```
+
+External-cash repayment body:
+
+```json
+{
+  "amount_minor": 25000,
+  "settlement_mode": "EXTERNAL_CASH",
+  "external_reference": "Cash received"
+}
+```
+
+Sign `POST:/v1/ious/<IOU_UUID>/repay:<TIMESTAMP>`. A successful HTTP 200
+response includes the updated balance and the created repayment record:
+
+```json
+{
+  "iou_id": "<IOU_UUID>",
+  "total_minor": 50000,
+  "paid_minor": 25000,
+  "remaining_minor": 25000,
+  "currency": "KES",
+  "status": "PARTIALLY_PAID",
+  "repayment": {
+    "id": "<REPAYMENT_UUID>",
+    "iou_id": "<IOU_UUID>",
+    "recorded_by_user_id": "<BORROWER_USER_UUID>",
+    "amount_minor": 25000,
+    "currency": "KES",
+    "settlement_mode": "WALLET_TRANSFER",
+    "ledger_transaction_id": "<LEDGER_TRANSACTION_UUID>",
+    "external_reference": null,
+    "created_at": "<TIMESTAMP>"
+  }
+}
+```
+
+For `EXTERNAL_CASH`, `ledger_transaction_id` is `null` and
+`settlement_mode` is `EXTERNAL_CASH`.
+
+### Write off an IOU
+
+Only the IOU owner can write it off. This endpoint has no JSON body; include
+the required idempotency key and sign the concrete path:
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/ious/<IOU_UUID>/write-off",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "b9cd2e92-fb84-4c75-84a8-30321917b20f"
+  },
+  "body": null
+}
+```
+
+Sign `POST:/v1/ious/<IOU_UUID>/write-off:<TIMESTAMP>`. HTTP 200 returns the
+updated IOU object shape shown above, with `status: "WRITTEN_OFF"` and a
+non-null `written_off_at`.
+
+### Create a bill split
+
+The caller must own `paid_from_account_id`, and its currency must match the
+split currency. Each participant must have exactly one of `handle` or
+`external_name` and a positive `share_minor`. Shares may add up to less than
+or equal to `total_minor`; the remainder is the creator's portion. Payment
+links are generated by default; set `generate_payment_links` to `false` to
+disable them.
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/splits",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "44f59980-ea21-43b4-9aa4-bdd5e8592095",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "title": "Dinner",
+    "total_minor": 9000,
+    "currency": "KES",
+    "paid_from_account_id": "<OWNED_ACCOUNT_UUID>",
+    "due_at": "2027-01-15T00:00:00Z",
+    "generate_payment_links": true,
+    "participants": [
+      {
+        "handle": "@sam",
+        "share_minor": 3000
+      },
+      {
+        "external_name": "Alex",
+        "share_minor": 2000
+      }
+    ]
+  }
+}
+```
+
+Sign `POST:/v1/splits:<TIMESTAMP>`. HTTP 201 returns the split and an
+`generated_ious` array containing one IOU object per participant:
+
+```json
+{
+  "split_id": "<SPLIT_UUID>",
+  "title": "Dinner",
+  "total_minor": 9000,
+  "currency": "KES",
+  "paid_from_account_id": "<OWNED_ACCOUNT_UUID>",
+  "created_at": "<TIMESTAMP>",
+  "generated_ious": [
+    {
+      "id": "<IOU_UUID>",
+      "owner_user_id": "<OWNER_USER_UUID>",
+      "split_id": "<SPLIT_UUID>",
+      "counterparty_user_id": "<COUNTERPARTY_USER_UUID>",
+      "external_name": null,
+      "direction": "LENT",
+      "status": "OPEN",
+      "title": "Dinner",
+      "notes": null,
+      "total_minor": 3000,
+      "paid_minor": 0,
+      "remaining_minor": 3000,
+      "currency": "KES",
+      "payment_link_id": "<PAYMENT_LINK_UUID>",
+      "payment_link": {
+        "link_id": "<PAYMENT_LINK_UUID>",
+        "code": "<LINK_CODE>",
+        "short_url": "http://localhost:8080/p/<LINK_CODE>",
+        "status": "ACTIVE",
+        "expires_at": "2027-01-15T00:00:00+00:00",
+        "amount_minor": 3000,
+        "currency": "KES"
+      },
+      "due_at": "2027-01-15T00:00:00+00:00",
+      "settled_at": null,
+      "written_off_at": null,
+      "created_at": "<TIMESTAMP>",
+      "updated_at": "<TIMESTAMP>"
+    }
+  ]
+}
+```
+
 ## Payment links
 
 Creating a link requires a destination account owned by the caller. The link's
@@ -278,4 +595,4 @@ an active link. A successful response contains `link_id` and `status: REVOKED`.
 The development server allows browser requests from `http://localhost:4200`.
 Preflight requests allow `GET`, `POST`, and `DELETE` with `Authorization`,
 `Content-Type`, `Idempotency-Key`, `X-Device-Signature`, and `X-Timestamp`
-headers.
+headers, plus `X-Transaction-Pin` for wallet repayments.

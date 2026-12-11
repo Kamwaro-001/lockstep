@@ -96,12 +96,17 @@ namespace lockstep::ledger {
         };
     }
 
-    Task<TransferResult> LedgerService::executeTransfer(const TransferInput &in) {
+    Task<TransferResult> LedgerService::executeTransfer(
+        const TransferInput &in,
+        std::shared_ptr<drogon::orm::Transaction> transaction) {
         // 1. Validate positive minor-unit amount and ISO currency before touching DB
         const auto amount = money::makePositiveAmount(in.amount_minor, in.currency);
 
-        auto db = app().getDbClient("primary");
-        auto tx = co_await db->newTransactionCoro();
+        std::shared_ptr<drogon::orm::Transaction> tx = std::move(transaction);
+        if (!tx) {
+            auto db = app().getDbClient("primary");
+            tx = co_await db->newTransactionCoro();
+        }
 
         // 2. Verify Actor's Transaction PIN
         auto userRes = co_await tx->execSqlCoro(

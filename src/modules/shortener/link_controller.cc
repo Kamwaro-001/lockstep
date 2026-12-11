@@ -145,6 +145,8 @@ namespace lockstep::shortener {
             Json::Value links(Json::arrayValue);
             for (const auto &item: items) {
                 Json::Value link = item.link.to_cache_json();
+                link["link_id"] = item.link.id;
+                link.removeMember("id");
                 link["short_url"] = item.short_url;
                 links.append(std::move(link));
             }

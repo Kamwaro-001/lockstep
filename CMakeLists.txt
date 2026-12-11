@@ -39,7 +39,13 @@ add_executable(${PROJECT_NAME}
         src/modules/shortener/link_service.hpp
         src/common/errors.hpp
         src/modules/shortener/link_controller.hpp
-        src/modules/shortener/link_controller.cc                     # Slice 1 cc files :)
+        src/modules/shortener/link_controller.cc
+        src/modules/lending/lending_repository.hpp
+        src/modules/lending/lending_repository.cc
+        src/modules/lending/lending_service.hpp
+        src/modules/lending/lending_service.cc
+        src/modules/lending/lending_controller.hpp
+        src/modules/lending/lending_controller.cc                     # Slice 1 cc files :)
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

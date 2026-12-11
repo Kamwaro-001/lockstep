@@ -5,6 +5,9 @@
 #include <json/json.h>
 #include "common/env.hpp"
 #include "modules/ledger/ledger_service.hpp"
+#include "modules/lending/lending_controller.hpp"
+#include "modules/lending/lending_repository.hpp"
+#include "modules/lending/lending_service.hpp"
 #include "modules/shortener/link_controller.hpp"
 
 using namespace drogon;
@@ -53,7 +56,8 @@ namespace {
         response->addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         response->addHeader(
             "Access-Control-Allow-Headers",
-            "Authorization, Content-Type, Idempotency-Key, X-Device-Signature, X-Timestamp");
+            "Authorization, Content-Type, Idempotency-Key, X-Device-Signature, X-Timestamp, "
+            "X-Transaction-Pin");
         response->addHeader("Access-Control-Max-Age", "600");
         response->addHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
         return response;
@@ -116,9 +120,13 @@ int main() {
     auto ledger_service = std::make_shared<lockstep::ledger::LedgerService>();
     auto link_service =
         std::make_shared<std::shared_ptr<lockstep::shortener::LinkService>>();
+    auto lending_service =
+        std::make_shared<std::shared_ptr<lockstep::lending::LendingService>>();
     app().registerController(
         std::make_shared<lockstep::shortener::LinkController>(link_service));
-    app().registerBeginningAdvice([link_service, ledger_service] {
+    app().registerController(
+        std::make_shared<lockstep::lending::LendingController>(lending_service));
+    app().registerBeginningAdvice([link_service, lending_service, ledger_service] {
         auto db_client = app().getDbClient("primary");
         auto redis_client = app().getRedisClient("default");
         auto link_repo = std::make_shared<lockstep::shortener::LinkRepository>(db_client);
@@ -129,6 +137,12 @@ int main() {
             ledger_service,
             getEnvOr("SHORT_BASE_URL", "http://localhost:8080"),
             getEnvOr("CHECKOUT_SPA_BASE_URL", "http://localhost:4200"));
+        auto lending_repo = std::make_shared<lockstep::lending::LendingRepository>(db_client);
+        *lending_service = std::make_shared<lockstep::lending::LendingService>(
+            db_client,
+            lending_repo,
+            ledger_service,
+            *link_service);
     });
 
     // 5. Health check endpoint

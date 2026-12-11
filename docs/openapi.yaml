@@ -3,9 +3,9 @@ info:
   title: Lockstep API
   version: 1.0.0
   description: |
-    HTTP API for authentication, accounts, transfers, ledger entries, and
-    payment links. Amounts are expressed in minor currency units (for example,
-    85000 KES is formatted as KES 850.00).
+    HTTP API for authentication, accounts, transfers, ledger entries, lending,
+    bill splits, and payment links. Amounts are expressed in minor currency
+    units (for example, 85000 KES is formatted as KES 850.00).
 servers:
   - url: http://localhost:8080
     description: Local development server
@@ -14,6 +14,7 @@ tags:
   - name: Authentication
   - name: Accounts
   - name: Transfers
+  - name: Lending
   - name: Payment Links
 paths:
   /health:
@@ -365,6 +366,482 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+
+  /v1/ious:
+    get:
+      tags: [Lending]
+      summary: List IOUs involving the authenticated user
+      description: An authenticated user can see IOUs they own or that name them as the registered counterparty.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [OPEN, PARTIALLY_PAID, SETTLED, WRITTEN_OFF]
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [LENT, BORROWED]
+      responses:
+        "200":
+          description: IOUs sorted newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IouListResponse"
+              example:
+                items:
+                  - id: "c2c48e76-e6a1-4e8d-a6aa-c875d61d5b31"
+                    owner_user_id: "07bb0f4e-a674-43e4-8c95-253b3553f621"
+                    split_id: null
+                    counterparty_user_id: "87e1ad4a-d0e2-435d-b606-a2e4a0323035"
+                    external_name: null
+                    direction: LENT
+                    status: PARTIALLY_PAID
+                    title: Dinner
+                    notes: null
+                    total_minor: 5000
+                    paid_minor: 2000
+                    remaining_minor: 3000
+                    currency: KES
+                    payment_link_id: null
+                    payment_link: null
+                    due_at: null
+                    settled_at: null
+                    written_off_at: null
+                    created_at: "2026-12-11T12:00:00+00:00"
+                    updated_at: "2026-12-11T12:00:00+00:00"
+        "400":
+          description: Invalid status or direction filter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Lending]
+      summary: Create an IOU
+      description: |
+        Provide exactly one of `counterparty_handle` or `external_name`.
+        `amount_minor` is a positive integer in the smallest currency unit.
+        Payment links can only be generated for `LENT` IOUs. If omitted,
+        `generate_payment_link` is false and `currency` defaults to KES.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateIouRequest"
+            examples:
+              registeredCounterparty:
+                summary: Lend to a registered user and create a payment link
+                value:
+                  direction: LENT
+                  counterparty_handle: "@sam"
+                  amount_minor: 125000
+                  currency: KES
+                  title: Shared rent
+                  due_at: "2027-01-15T00:00:00Z"
+                  generate_payment_link: true
+                  destination_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+              externalCounterparty:
+                summary: Record a loan to someone outside the app
+                value:
+                  direction: BORROWED
+                  external_name: Alex
+                  amount_minor: 25000
+                  currency: KES
+                  notes: Cash borrowed at lunch
+      responses:
+        "201":
+          description: IOU created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Iou"
+              example:
+                id: "c2c48e76-e6a1-4e8d-a6aa-c875d61d5b31"
+                owner_user_id: "07bb0f4e-a674-43e4-8c95-253b3553f621"
+                split_id: null
+                counterparty_user_id: "87e1ad4a-d0e2-435d-b606-a2e4a0323035"
+                external_name: null
+                direction: LENT
+                status: OPEN
+                title: Shared rent
+                notes: null
+                total_minor: 125000
+                paid_minor: 0
+                remaining_minor: 125000
+                currency: KES
+                payment_link_id: "18c231d9-79ea-48bc-8234-5683e23aa474"
+                payment_link:
+                  link_id: "18c231d9-79ea-48bc-8234-5683e23aa474"
+                  code: "Ab12Cd"
+                  short_url: "http://localhost:8080/p/Ab12Cd"
+                  status: ACTIVE
+                  expires_at: "2027-01-15T00:00:00+00:00"
+                  amount_minor: 125000
+                  currency: KES
+                due_at: "2027-01-15T00:00:00+00:00"
+                settled_at: null
+                written_off_at: null
+                created_at: "2026-12-11T12:00:00+00:00"
+                updated_at: "2026-12-11T12:00:00+00:00"
+        "400":
+          description: Invalid IOU fields or missing idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Destination account is not owned by the caller or has the wrong currency
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "404":
+          description: Counterparty handle or destination account was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "409":
+          description: Idempotency request is already in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "422":
+          description: Idempotency key was reused with a different payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+
+  /v1/ious/{id}:
+    get:
+      tags: [Lending]
+      summary: Get an IOU
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: IOU details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Iou"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Caller is not a party to this IOU
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "404":
+          description: IOU was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+
+  /v1/ious/{id}/repay:
+    post:
+      tags: [Lending]
+      summary: Record an IOU repayment
+      description: |
+        For `WALLET_TRANSFER`, the borrower initiates payment, supplies
+        `source_account_id`, and sends their transaction PIN in the
+        `X-Transaction-Pin` header. The destination account defaults to the
+        lender's MAIN account. For `EXTERNAL_CASH`, only the IOU owner can
+        record the payment; no wallet transfer is made.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/TransactionPin"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RepayIouRequest"
+            examples:
+              walletTransfer:
+                summary: Repay from a wallet
+                value:
+                  amount_minor: 25000
+                  settlement_mode: WALLET_TRANSFER
+                  source_account_id: "fd2e705f-60a7-4276-8ca1-7f86e7925f7c"
+              externalCash:
+                summary: Record cash paid outside the app
+                value:
+                  amount_minor: 25000
+                  settlement_mode: EXTERNAL_CASH
+                  external_reference: Cash received
+      responses:
+        "200":
+          description: Repayment recorded and IOU balance updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepayIouResponse"
+              example:
+                iou_id: "c2c48e76-e6a1-4e8d-a6aa-c875d61d5b31"
+                total_minor: 50000
+                paid_minor: 25000
+                remaining_minor: 25000
+                currency: KES
+                status: PARTIALLY_PAID
+                repayment:
+                  id: "6c532b86-15b3-4373-a148-f53e85d230d0"
+                  iou_id: "c2c48e76-e6a1-4e8d-a6aa-c875d61d5b31"
+                  recorded_by_user_id: "87e1ad4a-d0e2-435d-b606-a2e4a0323035"
+                  amount_minor: 25000
+                  currency: KES
+                  settlement_mode: WALLET_TRANSFER
+                  ledger_transaction_id: "7b0b4b30-5f30-4b54-a630-7382d943e83c"
+                  external_reference: null
+                  created_at: "2026-12-11T12:00:00+00:00"
+        "400":
+          description: Invalid repayment or missing idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Caller cannot make this repayment, or PIN/account validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "404":
+          description: IOU or destination account was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "409":
+          description: IOU cannot be repaid or an identical request is in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "422":
+          description: Idempotency key was reused with a different payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+
+  /v1/ious/{id}/write-off:
+    post:
+      tags: [Lending]
+      summary: Write off an IOU
+      description: Only the IOU owner can write it off. This endpoint takes no request body.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: IOU marked as WRITTEN_OFF
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Iou"
+        "400":
+          description: Missing idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Only the IOU owner can write it off
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "404":
+          description: IOU was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "409":
+          description: IOU is already settled or written off
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+
+  /v1/splits:
+    post:
+      tags: [Lending]
+      summary: Create a bill split and participant IOUs
+      description: |
+        Participant shares must be positive and sum to no more than
+        `total_minor`; any remainder is the creator's share. Provide exactly
+        one of `handle` or `external_name` for each participant. Payment links
+        are generated by default for registered or external participants.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSplitRequest"
+            examples:
+              registeredParticipants:
+                summary: Split a bill between registered users
+                value:
+                  title: Dinner
+                  total_minor: 9000
+                  currency: KES
+                  paid_from_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                  due_at: "2027-01-15T00:00:00Z"
+                  generate_payment_links: true
+                  participants:
+                    - handle: "@sam"
+                      share_minor: 3000
+                    - handle: "@lee"
+                      share_minor: 3000
+              externalParticipant:
+                summary: Split with someone not registered in the app
+                value:
+                  title: Taxi
+                  total_minor: 1500
+                  paid_from_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                  participants:
+                    - external_name: Alex
+                      share_minor: 500
+      responses:
+        "201":
+          description: Split and participant IOUs created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateSplitResponse"
+              example:
+                split_id: "7746256d-2ff3-484c-9217-488525a91526"
+                title: Dinner
+                total_minor: 9000
+                currency: KES
+                paid_from_account_id: "11d33cd0-c967-467d-9382-872928636ba4"
+                created_at: "2026-12-11T12:00:00+00:00"
+                generated_ious:
+                  - id: "c2c48e76-e6a1-4e8d-a6aa-c875d61d5b31"
+                    owner_user_id: "07bb0f4e-a674-43e4-8c95-253b3553f621"
+                    split_id: "7746256d-2ff3-484c-9217-488525a91526"
+                    counterparty_user_id: "87e1ad4a-d0e2-435d-b606-a2e4a0323035"
+                    external_name: null
+                    direction: LENT
+                    status: OPEN
+                    title: Dinner
+                    notes: null
+                    total_minor: 3000
+                    paid_minor: 0
+                    remaining_minor: 3000
+                    currency: KES
+                    payment_link_id: "18c231d9-79ea-48bc-8234-5683e23aa474"
+                    payment_link:
+                      link_id: "18c231d9-79ea-48bc-8234-5683e23aa474"
+                      code: "Ab12Cd"
+                      short_url: "http://localhost:8080/p/Ab12Cd"
+                      status: ACTIVE
+                      expires_at: "2027-01-15T00:00:00+00:00"
+                      amount_minor: 3000
+                      currency: KES
+                    due_at: "2027-01-15T00:00:00+00:00"
+                    settled_at: null
+                    written_off_at: null
+                    created_at: "2026-12-11T12:00:00+00:00"
+                    updated_at: "2026-12-11T12:00:00+00:00"
+        "400":
+          description: Invalid split fields, participant shares, or missing idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Paid-from account does not belong to the caller or currency mismatches
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "404":
+          description: A participant handle was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "409":
+          description: Idempotency request is already in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
+        "422":
+          description: Idempotency key was reused with a different payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LendingEndpointError"
 
   /v1/links:
     get:
@@ -726,6 +1203,14 @@ components:
         type: string
         minLength: 1
         maxLength: 128
+    TransactionPin:
+      name: X-Transaction-Pin
+      in: header
+      required: false
+      description: Required for WALLET_TRANSFER repayments; omit for EXTERNAL_CASH.
+      schema:
+        type: string
+        writeOnly: true
   responses:
     ValidationError:
       description: Request is missing required fields or has invalid input
@@ -769,6 +1254,11 @@ components:
             message:
               type: string
     LinkEndpointError:
+      oneOf:
+        - $ref: "#/components/schemas/Error"
+        - $ref: "#/components/schemas/LinkError"
+    LendingEndpointError:
+      description: Authentication/idempotency filters return a flat error; lending domain errors return an error object.
       oneOf:
         - $ref: "#/components/schemas/Error"
         - $ref: "#/components/schemas/LinkError"
@@ -1052,6 +1542,324 @@ components:
         created_at:
           type: string
           format: date-time
+    CreateIouRequest:
+      type: object
+      description: Provide exactly one of counterparty_handle or external_name.
+      required: [direction, amount_minor]
+      oneOf:
+        - required: [counterparty_handle]
+          not:
+            required: [external_name]
+        - required: [external_name]
+          not:
+            required: [counterparty_handle]
+      properties:
+        direction:
+          type: string
+          enum: [LENT, BORROWED]
+        counterparty_handle:
+          type: string
+          description: Registered user's handle; an optional leading @ is accepted.
+        external_name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          default: KES
+        title:
+          type: string
+          maxLength: 160
+        notes:
+          type: string
+        due_at:
+          type: string
+          format: date-time
+        generate_payment_link:
+          type: boolean
+          default: false
+          description: Allowed only when direction is LENT.
+        destination_account_id:
+          type: string
+          format: uuid
+          description: Optional owned account for the generated link; otherwise the caller's MAIN account is used.
+    IouListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Iou"
+    Iou:
+      type: object
+      required:
+        - id
+        - owner_user_id
+        - split_id
+        - counterparty_user_id
+        - external_name
+        - direction
+        - status
+        - title
+        - notes
+        - total_minor
+        - paid_minor
+        - remaining_minor
+        - currency
+        - payment_link_id
+        - payment_link
+        - due_at
+        - settled_at
+        - written_off_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        owner_user_id:
+          type: string
+          format: uuid
+        split_id:
+          type: [string, "null"]
+          format: uuid
+        counterparty_user_id:
+          type: [string, "null"]
+          format: uuid
+        external_name:
+          type: [string, "null"]
+        direction:
+          type: string
+          enum: [LENT, BORROWED]
+        status:
+          type: string
+          enum: [OPEN, PARTIALLY_PAID, SETTLED, WRITTEN_OFF]
+        title:
+          type: [string, "null"]
+        notes:
+          type: [string, "null"]
+        total_minor:
+          type: integer
+          format: int64
+        paid_minor:
+          type: integer
+          format: int64
+        remaining_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        payment_link_id:
+          type: [string, "null"]
+          format: uuid
+        payment_link:
+          oneOf:
+            - $ref: "#/components/schemas/IouPaymentLink"
+            - type: "null"
+        due_at:
+          type: [string, "null"]
+          format: date-time
+        settled_at:
+          type: [string, "null"]
+          format: date-time
+        written_off_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    IouPaymentLink:
+      type: object
+      required: [link_id, code, short_url, status, expires_at, amount_minor, currency]
+      properties:
+        link_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        short_url:
+          type: string
+          format: uri
+        status:
+          type: string
+          enum: [ACTIVE, EXHAUSTED, EXPIRED, REVOKED]
+        expires_at:
+          type: string
+          format: date-time
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+    RepayIouRequest:
+      type: object
+      required: [amount_minor, settlement_mode]
+      properties:
+        amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        settlement_mode:
+          type: string
+          enum: [WALLET_TRANSFER, EXTERNAL_CASH]
+        source_account_id:
+          type: string
+          format: uuid
+          description: Required for WALLET_TRANSFER; must belong to the borrower.
+        destination_account_id:
+          type: string
+          format: uuid
+          description: Optional for WALLET_TRANSFER; defaults to the lender's MAIN account.
+        external_reference:
+          type: string
+          maxLength: 160
+          description: Optional note/reference for EXTERNAL_CASH.
+    RepayIouResponse:
+      type: object
+      required: [iou_id, total_minor, paid_minor, remaining_minor, currency, status, repayment]
+      properties:
+        iou_id:
+          type: string
+          format: uuid
+        total_minor:
+          type: integer
+          format: int64
+        paid_minor:
+          type: integer
+          format: int64
+        remaining_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        status:
+          type: string
+          enum: [OPEN, PARTIALLY_PAID, SETTLED, WRITTEN_OFF]
+        repayment:
+          $ref: "#/components/schemas/IouRepayment"
+    IouRepayment:
+      type: object
+      required:
+        - id
+        - iou_id
+        - recorded_by_user_id
+        - amount_minor
+        - currency
+        - settlement_mode
+        - ledger_transaction_id
+        - external_reference
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        iou_id:
+          type: string
+          format: uuid
+        recorded_by_user_id:
+          type: string
+          format: uuid
+        amount_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        settlement_mode:
+          type: string
+          enum: [WALLET_TRANSFER, EXTERNAL_CASH]
+        ledger_transaction_id:
+          type: [string, "null"]
+          format: uuid
+        external_reference:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+    CreateSplitRequest:
+      type: object
+      required: [title, total_minor, paid_from_account_id, participants]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        total_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          default: KES
+        paid_from_account_id:
+          type: string
+          format: uuid
+        due_at:
+          type: string
+          format: date-time
+        generate_payment_links:
+          type: boolean
+          default: true
+        participants:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [share_minor]
+            oneOf:
+              - required: [handle]
+                not:
+                  required: [external_name]
+              - required: [external_name]
+                not:
+                  required: [handle]
+            properties:
+              handle:
+                type: string
+                description: Registered user's handle; an optional leading @ is accepted.
+              external_name:
+                type: string
+                minLength: 1
+                maxLength: 120
+              share_minor:
+                type: integer
+                format: int64
+                minimum: 1
+    CreateSplitResponse:
+      type: object
+      required: [split_id, title, total_minor, currency, paid_from_account_id, created_at, generated_ious]
+      properties:
+        split_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        total_minor:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        paid_from_account_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        generated_ious:
+          type: array
+          items:
+            $ref: "#/components/schemas/Iou"
     ReversalResponse:
       type: object
       required: [reversal_transaction_id, original_transaction_id, original_status, created_at]
