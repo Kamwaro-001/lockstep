@@ -28,13 +28,26 @@ namespace lockstep::shortener {
             ADD_METHOD_TO(LinkController::pay_link, "/p/{code}/pay", drogon::Post, "lockstep::filters::AuthFilter",
                           "lockstep::filters::IdempotencyFilter");
 
-            // Public unauthenticated short-link resolver (protected by Redis rate limiter)
+            // Public unauthenticated short-link endpoints (protected by Redis rate limiter)
             ADD_METHOD_TO(LinkController::resolve_link, "/p/{code}", drogon::Get, "lockstep::filters::RateLimitFilter");
+            ADD_METHOD_TO(LinkController::get_link_info, "/p/{code}/info", drogon::Get,
+                          "lockstep::filters::RateLimitFilter");
+            ADD_METHOD_TO(LinkController::list_links, "/v1/links", drogon::Get,
+                          "lockstep::filters::AuthFilter");
         METHOD_LIST_END
 
         drogon::Task<drogon::HttpResponsePtr> create_link(drogon::HttpRequestPtr req);
 
+        void list_links(
+            const drogon::HttpRequestPtr &req,
+            std::function<void(const drogon::HttpResponsePtr &)> &&callback);
+
         void resolve_link(
+            const drogon::HttpRequestPtr &req,
+            std::function<void(const drogon::HttpResponsePtr &)> &&callback,
+            std::string code);
+
+        void get_link_info(
             const drogon::HttpRequestPtr &req,
             std::function<void(const drogon::HttpResponsePtr &)> &&callback,
             std::string code);

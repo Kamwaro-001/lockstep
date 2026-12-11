@@ -367,6 +367,43 @@ paths:
                 $ref: "#/components/schemas/Error"
 
   /v1/links:
+    get:
+      tags: [Payment Links]
+      summary: List the authenticated user's payment links
+      description: |
+        Returns links in reverse chronological order. Active links whose
+        expiration time has passed are marked expired before listing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: status
+          in: query
+          required: false
+          description: Filter by payment-link status.
+          schema:
+            type: string
+            enum: [ACTIVE, EXHAUSTED, EXPIRED, REVOKED]
+      responses:
+        "200":
+          description: Payment links created by the authenticated user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links]
+                properties:
+                  links:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentLink"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       tags: [Payment Links]
       summary: Create a payment link
@@ -514,6 +551,59 @@ paths:
                 $ref: "#/components/schemas/LinkError"
         "410":
           description: Link has expired, been exhausted, or been revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: Unexpected payment-link service error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+
+  /p/{code}/info:
+    get:
+      tags: [Payment Links]
+      summary: Fetch public checkout details for an active payment link
+      description: |
+        Returns only the information needed to hydrate checkout; does not
+        record click telemetry. Responses are not cacheable.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 11
+            pattern: "^[0-9A-Za-z]{1,11}$"
+      responses:
+        "200":
+          description: Public checkout details
+          headers:
+            Cache-Control:
+              description: Prevents caching of mutable payment-link state.
+              schema:
+                type: string
+                example: "no-store, max-age=0"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPaymentLinkInfo"
+        "404":
+          description: Link was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkError"
+        "410":
+          description: Link is no longer active
           content:
             application/json:
               schema:
@@ -682,6 +772,88 @@ components:
       oneOf:
         - $ref: "#/components/schemas/Error"
         - $ref: "#/components/schemas/LinkError"
+    PaymentLink:
+      type: object
+      required:
+        - id
+        - snowflake_id
+        - code
+        - creator_user_id
+        - destination_account_id
+        - title
+        - amount_minor
+        - currency
+        - max_uses
+        - use_count
+        - status
+        - expires_at
+        - revoked_at
+        - created_at
+        - short_url
+      properties:
+        id:
+          type: string
+          format: uuid
+        snowflake_id:
+          type: integer
+          format: int64
+        code:
+          type: string
+          maxLength: 11
+        creator_user_id:
+          type: string
+          format: uuid
+        destination_account_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        max_uses:
+          type: [integer, "null"]
+        use_count:
+          type: integer
+        status:
+          type: string
+          enum: [ACTIVE, EXHAUSTED, EXPIRED, REVOKED]
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        short_url:
+          type: string
+          format: uri
+    PublicPaymentLinkInfo:
+      type: object
+      required: [code, title, amount_minor, currency, status, expires_at]
+      properties:
+        code:
+          type: string
+          maxLength: 11
+        title:
+          type: string
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        status:
+          type: string
+          enum: [ACTIVE]
+        expires_at:
+          type: string
+          format: date-time
     HealthResponse:
       type: object
       required: [service, postgres, redis]

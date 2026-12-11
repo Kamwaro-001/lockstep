@@ -10,6 +10,7 @@
 #include <openssl/sha.h>
 #include <iomanip>
 #include <sstream>
+#include <stdexcept>
 
 namespace lockstep::shortener {
     using lockstep::common::DomainException;
@@ -123,6 +124,44 @@ namespace lockstep::shortener {
         co_return resp;
     }
 
+    void LinkController::list_links(
+        const drogon::HttpRequestPtr &req,
+        std::function<void(const drogon::HttpResponsePtr &)> &&callback) {
+        try {
+            const auto user_id = req->attributes()->get<std::string>("user_id");
+            std::optional<PaymentLinkStatus> status_filter;
+            const auto status_param = req->getParameter("status");
+            if (!status_param.empty()) {
+                try {
+                    status_filter = parse_link_status(status_param);
+                } catch (const std::invalid_argument &) {
+                    throw DomainException(
+                        ErrorCode::VALIDATION_ERROR,
+                        "Invalid status filter (expected ACTIVE, EXHAUSTED, EXPIRED, or REVOKED)");
+                }
+            }
+
+            const auto items = service().list_user_links(user_id, status_filter);
+            Json::Value links(Json::arrayValue);
+            for (const auto &item: items) {
+                Json::Value link = item.link.to_cache_json();
+                link["short_url"] = item.short_url;
+                links.append(std::move(link));
+            }
+
+            Json::Value out(Json::objectValue);
+            out["links"] = std::move(links);
+            auto resp = drogon::HttpResponse::newHttpJsonResponse(out);
+            resp->setStatusCode(drogon::k200OK);
+            callback(resp);
+        } catch (const DomainException &e) {
+            callback(e.to_http_response());
+        } catch (const std::exception &e) {
+            LOG_ERROR << "list_links error: " << e.what();
+            callback(DomainException(ErrorCode::INTERNAL_ERROR, "Failed to list payment links").to_http_response());
+        }
+    }
+
     void LinkController::resolve_link(
         const drogon::HttpRequestPtr &req,
         std::function<void(const drogon::HttpResponsePtr &)> &&callback,
@@ -159,6 +198,36 @@ namespace lockstep::shortener {
         } catch (const std::exception &e) {
             LOG_ERROR << "resolve_link error: " << e.what();
             callback(DomainException(ErrorCode::INTERNAL_ERROR, "Failed to resolve payment link").to_http_response());
+        }
+    }
+
+    void LinkController::get_link_info(
+        const drogon::HttpRequestPtr &,
+        std::function<void(const drogon::HttpResponsePtr &)> &&callback,
+        std::string code) {
+        try {
+            const auto info = service().get_link_info(code);
+            Json::Value out(Json::objectValue);
+            out["code"] = info.code;
+            out["title"] = info.title;
+            out["currency"] = info.currency;
+            out["status"] = to_string(info.status);
+            out["expires_at"] = info.expires_at;
+            if (info.amount_minor.has_value()) {
+                out["amount_minor"] = static_cast<Json::Int64>(*info.amount_minor);
+            } else {
+                out["amount_minor"] = Json::nullValue;
+            }
+
+            auto resp = drogon::HttpResponse::newHttpJsonResponse(out);
+            resp->setStatusCode(drogon::k200OK);
+            resp->addHeader("Cache-Control", "no-store, max-age=0");
+            callback(resp);
+        } catch (const DomainException &e) {
+            callback(e.to_http_response());
+        } catch (const std::exception &e) {
+            LOG_ERROR << "get_link_info error: " << e.what();
+            callback(DomainException(ErrorCode::INTERNAL_ERROR, "Failed to fetch payment link info").to_http_response());
         }
     }
 

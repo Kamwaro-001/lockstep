@@ -17,8 +17,10 @@ The local server listens at `http://localhost:8080`.
 | `POST` | `/v1/transfers` | Post a transfer, income, or expense | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/transfers/{transaction_id}/reverse` | Reverse an eligible transaction | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/links` | Create a payment link | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/links` | List the caller's payment links; optionally filter with `?status=ACTIVE` | Bearer JWT + device signature |
 | `DELETE` | `/v1/links/{id}` | Revoke one of your payment links | Bearer JWT + device signature |
 | `GET` | `/p/{code}` | Resolve a payment link and redirect to checkout | None |
+| `GET` | `/p/{code}/info` | Fetch public checkout details for an active payment link | None |
 | `POST` | `/p/{code}/pay` | Pay a payment link | Bearer JWT + device signature + idempotency key |
 
 ## Authenticated requests

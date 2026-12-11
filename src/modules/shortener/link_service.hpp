@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace lockstep::shortener {
     struct CreateLinkRequest {
@@ -36,6 +37,20 @@ namespace lockstep::shortener {
         std::string expires_at;
         std::optional<int64_t> amount_minor;
         std::string currency;
+    };
+
+    struct UserLinkItem {
+        PaymentLinkRecord link;
+        std::string short_url;
+    };
+
+    struct PublicLinkInfo {
+        std::string code;
+        std::string title;
+        std::optional<int64_t> amount_minor;
+        std::string currency;
+        PaymentLinkStatus status{PaymentLinkStatus::ACTIVE};
+        std::string expires_at;
     };
 
     struct ResolveLinkResult {
@@ -84,12 +99,20 @@ namespace lockstep::shortener {
         // POST /v1/links
         [[nodiscard]] CreateLinkResponse create_link(const CreateLinkRequest &req);
 
+        // GET /v1/links
+        [[nodiscard]] std::vector<UserLinkItem> list_user_links(
+            const std::string &creator_user_id,
+            std::optional<PaymentLinkStatus> status_filter = std::nullopt);
+
         // GET /p/:code (Cache-Aside with NULL sentinel protection + async click telemetry)
         [[nodiscard]] ResolveLinkResult resolve_code(
             const std::string &code,
             const std::string &client_ip_hash,
             const std::string &user_agent,
             const std::string &referer);
+
+        // GET /p/:code/info (Public checkout data without click telemetry or internal IDs)
+        [[nodiscard]] PublicLinkInfo get_link_info(const std::string &code);
 
         // POST /p/:code/pay
         [[nodiscard]] drogon::Task<PayLinkResponse> pay_link(const PayLinkRequest &req);
@@ -101,6 +124,8 @@ namespace lockstep::shortener {
 
     private:
         [[nodiscard]] static std::string cache_key(const std::string &code);
+
+        [[nodiscard]] std::optional<PaymentLinkRecord> lookup_cached_or_db(const std::string &code);
 
         void write_link_cache(const PaymentLinkRecord &link);
 

@@ -216,6 +216,45 @@ namespace lockstep::shortener {
         return map_row(res[0]);
     }
 
+    std::vector<PaymentLinkRecord> LinkRepository::list_by_creator(
+        const std::string &creator_user_id,
+        std::optional<PaymentLinkStatus> status_filter) {
+        db_->execSqlSync(
+            "UPDATE payment_links "
+            "SET status = 'EXPIRED', updated_at = NOW() "
+            "WHERE creator_user_id = $1::uuid AND status = 'ACTIVE' AND expires_at <= NOW()",
+            creator_user_id);
+
+        const std::string select_columns =
+                "SELECT "
+                "  id::text, snowflake_id, code, creator_user_id::text, destination_account_id::text, "
+                "  title, amount_minor, currency, max_uses, use_count, status::text, "
+                "  to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS expires_at, "
+                "  to_char(revoked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS revoked_at, "
+                "  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at "
+                "FROM payment_links ";
+
+        auto res = status_filter.has_value()
+                       ? db_->execSqlSync(
+                             select_columns +
+                                 "WHERE creator_user_id = $1::uuid AND status = $2::payment_link_status "
+                                 "ORDER BY created_at DESC",
+                             creator_user_id,
+                             to_string(*status_filter))
+                       : db_->execSqlSync(
+                             select_columns +
+                                 "WHERE creator_user_id = $1::uuid "
+                                 "ORDER BY created_at DESC",
+                             creator_user_id);
+
+        std::vector<PaymentLinkRecord> links;
+        links.reserve(res.size());
+        for (const auto &row: res) {
+            links.push_back(map_row(row));
+        }
+        return links;
+    }
+
     std::optional<PaymentLinkRecord> LinkRepository::revoke_link(
         const std::string &link_id,
         const std::string &creator_user_id) {

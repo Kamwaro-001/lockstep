@@ -89,6 +89,64 @@ namespace lockstep::shortener {
             key.c_str());
     }
 
+    std::optional<PaymentLinkRecord> LinkService::lookup_cached_or_db(const std::string &code) {
+        if (!Base62::decode(code).has_value()) {
+            return std::nullopt;
+        }
+
+        std::optional<PaymentLinkRecord> link_opt;
+        if (redis_) {
+            const auto key = cache_key(code);
+            const auto cached = redis_->execCommandSync(
+                [](const drogon::nosql::RedisResult &result) -> std::optional<std::string> {
+                    if (result.isNil()) {
+                        return std::nullopt;
+                    }
+                    return result.asString();
+                },
+                "get %s",
+                key.c_str());
+            if (cached.has_value()) {
+                if (*cached == kNullSentinel) {
+                    return std::nullopt;
+                }
+                Json::CharReaderBuilder reader;
+                Json::Value root;
+                std::string errs;
+                std::istringstream iss(*cached);
+                if (Json::parseFromStream(reader, iss, &root, &errs)) {
+                    link_opt = PaymentLinkRecord::from_cache_json(root);
+                }
+            }
+        }
+
+        if (link_opt.has_value() &&
+            link_opt->status == PaymentLinkStatus::ACTIVE &&
+            is_expired_now(link_opt->expires_at)) {
+            evict_link_cache(code);
+            link_opt.reset();
+        }
+
+        if (!link_opt.has_value()) {
+            link_opt = repo_->find_by_code(code);
+            if (!link_opt.has_value()) {
+                if (redis_) {
+                    const auto key = cache_key(code);
+                    redis_->execCommandSync(
+                        [](const drogon::nosql::RedisResult &result) { return result.asString(); },
+                        "setex %s %d %s",
+                        key.c_str(),
+                        kNullSentinelTtlSec,
+                        kNullSentinel);
+                }
+                return std::nullopt;
+            }
+            write_link_cache(*link_opt);
+        }
+
+        return link_opt;
+    }
+
     CreateLinkResponse LinkService::create_link(const CreateLinkRequest &req) {
         if (req.title.empty() || req.title.size() > 120) {
             throw DomainException(ErrorCode::VALIDATION_ERROR, "Title must be between 1 and 120 characters");
@@ -144,71 +202,33 @@ namespace lockstep::shortener {
         };
     }
 
+    std::vector<UserLinkItem> LinkService::list_user_links(
+        const std::string &creator_user_id,
+        std::optional<PaymentLinkStatus> status_filter) {
+        auto records = repo_->list_by_creator(creator_user_id, status_filter);
+        std::vector<UserLinkItem> items;
+        items.reserve(records.size());
+        for (auto &record: records) {
+            auto short_url = short_base_url_ + "/p/" + record.code;
+            items.push_back(UserLinkItem{
+                .link = std::move(record),
+                .short_url = std::move(short_url)
+            });
+        }
+        return items;
+    }
+
     ResolveLinkResult LinkService::resolve_code(
         const std::string &code,
         const std::string &client_ip_hash,
         const std::string &user_agent,
         const std::string &referer) {
-        // Reject non-Base62 codes immediately before touching Redis or Postgres
-        if (!Base62::decode(code).has_value()) {
+        auto link_opt = lookup_cached_or_db(code);
+        if (!link_opt.has_value()) {
             return ResolveLinkResult{.outcome = ResolveLinkResult::Outcome::NOT_FOUND};
         }
 
-        std::optional<PaymentLinkRecord> link_opt;
-
-        // 1. Redis Cache-Aside lookup
-        if (redis_) {
-            const auto key = cache_key(code);
-            const auto cached = redis_->execCommandSync(
-                [](const drogon::nosql::RedisResult &result) -> std::optional<std::string> {
-                    if (result.isNil()) {
-                        return std::nullopt;
-                    }
-                    return result.asString();
-                },
-                "get %s",
-                key.c_str());
-            if (cached.has_value()) {
-                if (*cached == kNullSentinel) {
-                    return ResolveLinkResult{.outcome = ResolveLinkResult::Outcome::NOT_FOUND};
-                }
-                Json::CharReaderBuilder reader;
-                Json::Value root;
-                std::string errs;
-                std::istringstream iss(*cached);
-                if (Json::parseFromStream(reader, iss, &root, &errs)) {
-                    link_opt = PaymentLinkRecord::from_cache_json(root);
-                }
-            }
-        }
-
-        // Check if cached ACTIVE link expired since it was cached
-        if (link_opt.has_value() &&
-            link_opt->status == PaymentLinkStatus::ACTIVE &&
-            is_expired_now(link_opt->expires_at)) {
-            evict_link_cache(code);
-            link_opt.reset();
-        }
-
-        // 2. Cache miss -> query Postgres
-        if (!link_opt.has_value()) {
-            link_opt = repo_->find_by_code(code);
-            if (!link_opt.has_value()) {
-                if (redis_) {
-                    const auto key = cache_key(code);
-                    redis_->execCommandSync(
-                        [](const drogon::nosql::RedisResult &result) { return result.asString(); },
-                        "setex %s %d %s",
-                        key.c_str(),
-                        kNullSentinelTtlSec,
-                        kNullSentinel);
-                }
-                return ResolveLinkResult{.outcome = ResolveLinkResult::Outcome::NOT_FOUND};
-            }
-            write_link_cache(*link_opt);
-        }
-
-        // 3. Fire-and-forget click telemetry
+        // Only the redirect endpoint records click telemetry.
         repo_->insert_click_async(link_opt->id, client_ip_hash, user_agent, referer);
 
         if (link_opt->status != PaymentLinkStatus::ACTIVE) {
@@ -223,6 +243,28 @@ namespace lockstep::shortener {
             .outcome = ResolveLinkResult::Outcome::FOUND_ACTIVE,
             .link = link_opt,
             .checkout_redirect_url = std::move(redirect_url)
+        };
+    }
+
+    PublicLinkInfo LinkService::get_link_info(const std::string &code) {
+        auto link_opt = lookup_cached_or_db(code);
+        if (!link_opt.has_value()) {
+            throw DomainException(ErrorCode::NOT_FOUND, "Payment link not found");
+        }
+
+        if (link_opt->status != PaymentLinkStatus::ACTIVE) {
+            throw DomainException(
+                ErrorCode::GONE,
+                "Payment link is no longer available (status: " + to_string(link_opt->status) + ")");
+        }
+
+        return PublicLinkInfo{
+            .code = link_opt->code,
+            .title = link_opt->title,
+            .amount_minor = link_opt->amount_minor,
+            .currency = link_opt->currency,
+            .status = link_opt->status,
+            .expires_at = link_opt->expires_at
         };
     }
 

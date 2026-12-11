@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace lockstep::shortener {
     enum class PaymentLinkStatus {
@@ -80,6 +81,11 @@ namespace lockstep::shortener {
 
         // Fetches a link by UUID
         [[nodiscard]] std::optional<PaymentLinkRecord> find_by_id(const std::string &link_id);
+
+        // Lists links created by a user, optionally filtered by status
+        [[nodiscard]] std::vector<PaymentLinkRecord> list_by_creator(
+            const std::string &creator_user_id,
+            std::optional<PaymentLinkStatus> status_filter = std::nullopt);
 
         // Revokes an ACTIVE link owned by creator_user_id; returns updated record if transitioned
         [[nodiscard]] std::optional<PaymentLinkRecord> revoke_link(
