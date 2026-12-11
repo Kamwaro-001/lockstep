@@ -5,6 +5,9 @@
 #include <json/json.h>
 #include "common/env.hpp"
 #include "modules/ledger/ledger_service.hpp"
+#include "modules/budgeting/budget_controller.hpp"
+#include "modules/budgeting/budget_repository.hpp"
+#include "modules/budgeting/budget_service.hpp"
 #include "modules/lending/lending_controller.hpp"
 #include "modules/lending/lending_repository.hpp"
 #include "modules/lending/lending_service.hpp"
@@ -122,11 +125,15 @@ int main() {
         std::make_shared<std::shared_ptr<lockstep::shortener::LinkService>>();
     auto lending_service =
         std::make_shared<std::shared_ptr<lockstep::lending::LendingService>>();
+    auto budget_service =
+        std::make_shared<std::shared_ptr<lockstep::budgeting::BudgetService>>();
     app().registerController(
         std::make_shared<lockstep::shortener::LinkController>(link_service));
     app().registerController(
         std::make_shared<lockstep::lending::LendingController>(lending_service));
-    app().registerBeginningAdvice([link_service, lending_service, ledger_service] {
+    app().registerController(
+        std::make_shared<lockstep::budgeting::BudgetController>(budget_service));
+    app().registerBeginningAdvice([link_service, lending_service, budget_service, ledger_service] {
         auto db_client = app().getDbClient("primary");
         auto redis_client = app().getRedisClient("default");
         auto link_repo = std::make_shared<lockstep::shortener::LinkRepository>(db_client);
@@ -143,6 +150,9 @@ int main() {
             lending_repo,
             ledger_service,
             *link_service);
+        auto budget_repo = std::make_shared<lockstep::budgeting::BudgetRepository>(db_client);
+        *budget_service =
+            std::make_shared<lockstep::budgeting::BudgetService>(budget_repo);
     });
 
     // 5. Health check endpoint

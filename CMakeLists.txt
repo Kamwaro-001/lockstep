@@ -45,7 +45,13 @@ add_executable(${PROJECT_NAME}
         src/modules/lending/lending_service.hpp
         src/modules/lending/lending_service.cc
         src/modules/lending/lending_controller.hpp
-        src/modules/lending/lending_controller.cc                     # Slice 1 cc files :)
+        src/modules/lending/lending_controller.cc
+        src/modules/budgeting/budget_repository.hpp
+        src/modules/budgeting/budget_repository.cc
+        src/modules/budgeting/budget_service.hpp
+        src/modules/budgeting/budget_service.cc
+        src/modules/budgeting/budget_controller.hpp
+        src/modules/budgeting/budget_controller.cc                     # Slice 1 cc files :)
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

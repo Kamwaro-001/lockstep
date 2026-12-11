@@ -22,6 +22,16 @@ The local server listens at `http://localhost:8080`.
 | `POST` | `/v1/ious/{id}/repay` | Record a wallet or external-cash repayment | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/ious/{id}/write-off` | Write off an IOU | Bearer JWT + device signature + idempotency key |
 | `POST` | `/v1/splits` | Create a bill split and participant IOUs | Bearer JWT + device signature + idempotency key |
+| `POST` | `/v1/tags` | Create a custom transaction tag | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/tags` | List the caller's custom tags | Bearer JWT + device signature |
+| `DELETE` | `/v1/tags/{id}` | Delete one of the caller's tags | Bearer JWT + device signature |
+| `POST` | `/v1/transfers/{id}/tags` | Attach tags to a transaction | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/transfers/{id}/tags` | List tags on a transaction | Bearer JWT + device signature |
+| `DELETE` | `/v1/transfers/{id}/tags/{tag_id}` | Detach a tag from a transaction | Bearer JWT + device signature |
+| `POST` | `/v1/budgets` | Create a monthly category or tag budget | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/budgets` | List budgets; optionally filter with `?period=YYYY-MM` | Bearer JWT + device signature |
+| `GET` | `/v1/budgets/{id}` | Get a budget and its spending progress | Bearer JWT + device signature |
+| `DELETE` | `/v1/budgets/{id}` | Delete one of the caller's budgets | Bearer JWT + device signature |
 | `POST` | `/v1/links` | Create a payment link | Bearer JWT + device signature + idempotency key |
 | `GET` | `/v1/links` | List the caller's payment links; optionally filter with `?status=ACTIVE` | Bearer JWT + device signature |
 | `DELETE` | `/v1/links/{id}` | Revoke one of your payment links | Bearer JWT + device signature |
@@ -589,6 +599,56 @@ Revoke a link using its `link_id` (not its short code):
 
 Sign `DELETE:/v1/links/<LINK_UUID>:<TIMESTAMP>`. Only the creator can revoke
 an active link. A successful response contains `link_id` and `status: REVOKED`.
+
+## Tags and monthly budgets
+
+Tags belong to the authenticated user. Create one with a 1–64 character
+`name` and optional `color_hex` (a `#` followed by six hex digits); names are
+unique without regard to case. `GET /v1/tags` returns `{ "items": [...] }`.
+Deleting a tag also removes its transaction associations and any budgets
+scoped to it.
+
+Attach one or more owned tags to a transaction with
+`POST /v1/transfers/<TRANSACTION_UUID>/tags` and a JSON body containing
+`tag_ids`, an array of tag UUIDs. Include an `Idempotency-Key`. The response
+contains `{ "tags": [...] }`. `GET` on the same path lists attached tags;
+`DELETE /v1/transfers/<TRANSACTION_UUID>/tags/<TAG_UUID>` detaches one.
+Transactions are accessible to their initiator and users who own an account
+involved in the transaction.
+
+Create a monthly budget by providing a `period_month` in `YYYY-MM` format, a
+positive integer `limit_minor`, and exactly one of `category_code` or `tag_id`.
+Category budgets must target an active `EXPENSE` category in the selected
+currency. `currency` defaults to `KES`; `alert_thresholds` is an optional
+array of positive percentages (default `[80, 100]`). Budget creation requires
+an `Idempotency-Key`.
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/budgets",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "fbaed3d7-7d98-4645-8bac-94937f613470",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "category_code": "FOOD",
+    "period_month": "2026-12",
+    "limit_minor": 250000,
+    "currency": "KES",
+    "alert_thresholds": [80, 100]
+  }
+}
+```
+
+Sign `POST:/v1/budgets:<TIMESTAMP>`. The response includes the budget fields
+plus `spent_minor`, `remaining_minor`, `percent_used`, and `triggered_alerts`.
+`GET /v1/budgets?period=2026-12` filters by month; omitting `period` lists all
+budgets. The same progress fields are returned by `GET /v1/budgets/<BUDGET_UUID>`.
+Budget alerts are recorded once per threshold and budget.
 
 ## CORS
 
