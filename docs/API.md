@@ -214,6 +214,21 @@ that automatically follow HTTP redirects:
 }
 ```
 
+Fetch the public checkout details without following a redirect. The response
+includes `amount_minor: null` for an open-amount link:
+
+```json
+{
+  "method": "GET",
+  "url": "http://localhost:8080/p/<LINK_CODE>/info",
+  "headers": {},
+  "body": null
+}
+```
+
+The response contains `code`, `title`, `amount_minor`, `currency`, `status`,
+and `expires_at`.
+
 Pay a fixed-amount link. Supply the payer's source account and transaction PIN.
 For an open-amount link, include a positive `amount_minor`:
 

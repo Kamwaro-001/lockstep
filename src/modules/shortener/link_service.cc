@@ -21,6 +21,30 @@ namespace lockstep::shortener {
     using lockstep::common::SnowflakeGenerator;
 
     namespace {
+        [[noreturn]] void translate_ledger_error(const std::exception &error) {
+            const std::string message = error.what();
+            if (message == "INVALID_PIN") {
+                throw DomainException(ErrorCode::FORBIDDEN, "Invalid transaction PIN");
+            }
+            if (message == "FORBIDDEN_SOURCE_ACCOUNT" ||
+                message == "FORBIDDEN_DESTINATION_ACCOUNT") {
+                throw DomainException(ErrorCode::FORBIDDEN, "You are not authorized to use this account");
+            }
+            if (message == "ACCOUNT_NOT_FOUND" || message == "RECIPIENT_NOT_FOUND") {
+                throw DomainException(ErrorCode::NOT_FOUND, "Payment account not found");
+            }
+            if (message == "INSUFFICIENT_FUNDS") {
+                throw DomainException(ErrorCode::VALIDATION_ERROR, "Insufficient funds");
+            }
+            if (message == "ACCOUNT_INACTIVE" || message == "ACCOUNT_FROZEN_OR_CLOSED") {
+                throw DomainException(ErrorCode::VALIDATION_ERROR, "An account is inactive");
+            }
+            if (message == "CURRENCY_MISMATCH") {
+                throw DomainException(ErrorCode::VALIDATION_ERROR, "Account currency does not match the payment link");
+            }
+            throw;
+        }
+
         // Parses ISO-8601 UTC string "YYYY-MM-DDTHH:MM:SSZ" into epoch seconds to verify cached expiry locally
         std::optional<int64_t> parse_iso8601_utc(const std::string &iso) {
             std::tm tm{};
@@ -301,30 +325,39 @@ namespace lockstep::shortener {
             effective_amount = *req.amount_minor;
         }
 
-        if (req.source_account_id == pre_link->destination_account_id) {
-            throw DomainException(
-                ErrorCode::VALIDATION_ERROR,
-                "Cannot pay a payment link using its own destination account");
-        }
-
-        // Execute double-entry transfer through LedgerService (single authority on money)
-        lockstep::ledger::TransferInput transfer_req{
-            .actor_user_id = req.payer_user_id,
-            .source_account_id = req.source_account_id,
-            .destination_account_id = pre_link->destination_account_id,
-            .amount_minor = effective_amount,
-            .currency = pre_link->currency,
-            .reference = "Payment link: " + pre_link->title + " (" + pre_link->code + ")",
-            .idempotency_key = req.idempotency_key,
-            .pin = req.pin
-        };
-        auto transfer_res = co_await ledger_->executeTransfer(transfer_req);
-
-        // Atomically increment link usage & record redemption
+        // Lock and validate the link before moving money so concurrent payers cannot
+        // settle more transfers than the link's configured maximum uses.
         PaymentLinkRecord updated_link;
+        lockstep::ledger::TransferResult transfer_res;
         {
             auto tx = db_->newTransaction();
             auto locked = repo_->lock_and_validate_for_redemption(tx, req.code, effective_amount);
+
+            if (req.source_account_id == locked.destination_account_id) {
+                throw DomainException(
+                    ErrorCode::VALIDATION_ERROR,
+                    "Cannot pay a payment link using its own destination account");
+            }
+
+            // Execute double-entry transfer through LedgerService (single authority on money)
+            lockstep::ledger::TransferInput transfer_req{
+                .actor_user_id = req.payer_user_id,
+                .source_account_id = req.source_account_id,
+                .destination_account_id = locked.destination_account_id,
+                .amount_minor = effective_amount,
+                .currency = locked.currency,
+                .reference = "Payment link: " + locked.title + " (" + locked.code + ")",
+                .idempotency_key = req.idempotency_key,
+                .pin = req.pin
+            };
+            try {
+                transfer_res = co_await ledger_->executeTransfer(transfer_req);
+            } catch (const DomainException &) {
+                throw;
+            } catch (const std::exception &error) {
+                translate_ledger_error(error);
+            }
+
             repo_->record_redemption_and_increment(
                 tx,
                 locked.id,
