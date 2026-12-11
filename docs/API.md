@@ -32,6 +32,14 @@ The local server listens at `http://localhost:8080`.
 | `GET` | `/v1/budgets` | List budgets; optionally filter with `?period=YYYY-MM` | Bearer JWT + device signature |
 | `GET` | `/v1/budgets/{id}` | Get a budget and its spending progress | Bearer JWT + device signature |
 | `DELETE` | `/v1/budgets/{id}` | Delete one of the caller's budgets | Bearer JWT + device signature |
+| `GET` | `/v1/stream` | Receive authenticated server-sent events | Bearer JWT + device signature |
+| `POST` | `/v1/webhooks` | Register a webhook endpoint | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/webhooks` | List the caller's webhook endpoints | Bearer JWT + device signature |
+| `DELETE` | `/v1/webhooks/{id}` | Delete one of the caller's webhook endpoints | Bearer JWT + device signature |
+| `GET` | `/v1/webhooks/{id}/deliveries` | List recent delivery attempts | Bearer JWT + device signature |
+| `POST` | `/v1/schedules` | Create a recurring scheduled transfer | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/schedules` | List the caller's scheduled transfers | Bearer JWT + device signature |
+| `DELETE` | `/v1/schedules/{id}` | Cancel an active or paused schedule | Bearer JWT + device signature |
 | `POST` | `/v1/links` | Create a payment link | Bearer JWT + device signature + idempotency key |
 | `GET` | `/v1/links` | List the caller's payment links; optionally filter with `?status=ACTIVE` | Bearer JWT + device signature |
 | `DELETE` | `/v1/links/{id}` | Revoke one of your payment links | Bearer JWT + device signature |
@@ -650,9 +658,126 @@ plus `spent_minor`, `remaining_minor`, `percent_used`, and `triggered_alerts`.
 budgets. The same progress fields are returned by `GET /v1/budgets/<BUDGET_UUID>`.
 Budget alerts are recorded once per threshold and budget.
 
+## Scheduled transfers
+
+Create a schedule with a positive `amount_minor`, a source account in the
+requested currency, an ISO-8601 `next_run_at`, and exactly one destination:
+`destination_account_id`, `destination_handle`, or
+`destination_category_code`. `currency` defaults to `KES`,
+`interval_seconds` defaults to 86400 and must be at least 60, and `reference`
+and `cron_expr` are optional. `cron_expr` is stored for display; executions
+are advanced using the fixed `interval_seconds`. Creation requires an
+`Idempotency-Key`.
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/schedules",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "98cdf4b7-46be-4c0f-b153-913efdd5e56e",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "source_account_id": "<SOURCE_ACCOUNT_UUID>",
+    "destination_handle": "@sam",
+    "amount_minor": 125000,
+    "currency": "KES",
+    "interval_seconds": 86400,
+    "next_run_at": "2027-01-15T09:00:00Z",
+    "reference": "Monthly rent"
+  }
+}
+```
+
+Sign `POST:/v1/schedules:<TIMESTAMP>`. The response is the created schedule,
+including its `id`, destination, interval, status (`ACTIVE`), next/last run
+timestamps, last transaction, failure count, and timestamps. `GET
+/v1/schedules` returns `{ "schedules": [...] }`. `DELETE
+/v1/schedules/<SCHEDULE_UUID>` returns `204`; it cancels only schedules owned
+by the caller that are currently `ACTIVE` or `PAUSED`. Invalid requests return
+`400`; an unavailable or non-owned source account returns `403`.
+
+Workers claim due rows with `FOR UPDATE SKIP LOCKED` and advance
+`next_run_at` at claim time, so concurrent worker calls do not claim the same
+row. A failed transfer increments `failure_count`; after three failures the
+schedule is paused and `last_error` is recorded. Each execution uses a
+deterministic idempotency key and bypasses the interactive PIN check only
+inside the trusted worker, because creating the schedule was the user's
+authorization.
+
+## Webhooks
+
+Register a target URL and one or more subscriptions from `*`,
+`transfer.settled`, `transfer.reversed`, `link.paid`, `budget.exceeded`, and
+`iou.settled`. Ledger outbox events also include `transfer.posted`,
+`income.posted`, and `expense.posted`. `target_url` must use HTTP or HTTPS.
+Creation requires an `Idempotency-Key`.
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/webhooks",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "f68a0ab7-e832-4bf3-b8f0-7856012e6a51",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "target_url": "https://example.com/hooks/lockstep",
+    "events": ["transfer.settled", "budget.exceeded"]
+  }
+}
+```
+
+Sign `POST:/v1/webhooks:<TIMESTAMP>`. The `201` response contains the endpoint
+and its `signing_secret` (`whsec_...`). Copy this secret when created: it is
+omitted from `GET /v1/webhooks` and is not retrievable later. To rotate a lost
+secret, delete and recreate the endpoint. The list response is
+`{ "webhooks": [...] }`.
+
+Lockstep sends a JSON `POST` with `X-Lockstep-Event`,
+`X-Lockstep-Timestamp`, and `X-Lockstep-Signature` headers. The signature is
+`t=<unix-seconds>,v1=<hex-HMAC-SHA256>`, where the HMAC key is the signing
+secret and the signed bytes are `<timestamp>.<raw request body>`. Receivers
+should verify the HMAC and reject timestamps more than five minutes from their
+current time to prevent replay. A `2xx` response is recorded as delivered;
+the delivery audit stores the response status, at most 500 response-body
+characters, and delivery time. `GET /v1/webhooks/<WEBHOOK_UUID>/deliveries`
+returns the latest 20 records as `{ "deliveries": [...] }` (the request
+payload is not returned). `DELETE /v1/webhooks/<WEBHOOK_UUID>` returns `204`.
+
+## Live events and internal workers
+
+`GET /v1/stream` is an authenticated Server-Sent Events stream. Each frame has
+an event name and JSON `data`; the server sends `: ping` heartbeats every 25
+seconds. Events include outbox events and generated `budget.exceeded` alerts.
+Clients should reconnect if the stream closes.
+
+The internal worker endpoints are intended for a trusted scheduler or local
+development only. Configure a strong `WORKER_SECRET`; each request must send
+it in `X-Worker-Secret`. There is no built-in authentication fallback when
+the secret is unset.
+
+| Method and path | Behavior |
+|---|---|
+| `POST /internal/workers/outbox/flush` | Claim and process up to 50 due outbox events; returns `claimed`, `processed`, and `failed` counts. |
+| `POST /internal/workers/schedules/run` | Claim and run up to 25 due schedules; returns `claimed`, `succeeded`, and `failed` counts. |
+| `POST /internal/workers/events/consume` | Consume a supplied event object with `id`, `aggregate_type`, `aggregate_id`, `event_type`, and `payload`. |
+
+The outbox relay retries failed processing with exponential backoff and a
+60-second claim visibility timeout. Processing is at-least-once; consumers
+should be idempotent. Webhook delivery outcomes are recorded, but a failed
+webhook HTTP response is not currently retried independently.
+
 ## CORS
 
 The development server allows browser requests from `http://localhost:4200`.
 Preflight requests allow `GET`, `POST`, and `DELETE` with `Authorization`,
 `Content-Type`, `Idempotency-Key`, `X-Device-Signature`, and `X-Timestamp`
-headers, plus `X-Transaction-Pin` for wallet repayments.
+headers, plus `X-Transaction-Pin` for wallet repayments and
+`X-Worker-Secret` for internal worker requests.

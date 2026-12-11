@@ -29,6 +29,7 @@ namespace lockstep::ledger {
         std::string reference;
         std::string idempotency_key;
         std::string pin; // Required when transferring out of a user-owned account
+        bool skip_pin_check{false}; // Set only by trusted internal scheduled-transfer workers
     };
 
     struct ReversalResult {

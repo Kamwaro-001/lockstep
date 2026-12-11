@@ -51,7 +51,24 @@ add_executable(${PROJECT_NAME}
         src/modules/budgeting/budget_service.hpp
         src/modules/budgeting/budget_service.cc
         src/modules/budgeting/budget_controller.hpp
-        src/modules/budgeting/budget_controller.cc                     # Slice 1 cc files :)
+        src/modules/budgeting/budget_controller.cc
+        src/realtime/sse_hub.hpp
+        src/realtime/sse_hub.cc
+        src/realtime/sse_controller.hpp
+        src/realtime/sse_controller.cc
+        src/modules/webhooks/webhook_repository.cc
+        src/modules/webhooks/webhook_service.cc
+        src/modules/webhooks/webhook_controller.hpp
+        src/modules/webhooks/webhook_controller.cc
+        src/modules/schedules/schedule_repository.cc
+        src/modules/schedules/schedule_service.cc
+        src/modules/schedules/schedule_controller.hpp
+        src/modules/schedules/schedule_controller.cc
+        src/modules/workers/event_consumers.cc
+        src/modules/workers/outbox_relay.cc
+        src/modules/workers/schedule_runner.cc
+        src/modules/workers/worker_controller.hpp
+        src/modules/workers/worker_controller.cc
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

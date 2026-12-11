@@ -116,7 +116,8 @@ namespace lockstep::ledger {
         if (userRes.empty() || userRes[0]["status"].as<std::string>() != "ACTIVE") {
             throw std::runtime_error("ACCOUNT_INACTIVE");
         }
-        if (!crypto::verifySecret(in.pin, userRes[0]["pin_hash"].as<std::string>())) {
+        if (!in.skip_pin_check &&
+            !crypto::verifySecret(in.pin, userRes[0]["pin_hash"].as<std::string>())) {
             throw std::runtime_error("INVALID_PIN");
         }
 

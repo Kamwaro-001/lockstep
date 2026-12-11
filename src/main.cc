@@ -12,6 +12,18 @@
 #include "modules/lending/lending_repository.hpp"
 #include "modules/lending/lending_service.hpp"
 #include "modules/shortener/link_controller.hpp"
+#include "modules/schedules/schedule_controller.hpp"
+#include "modules/schedules/schedule_repository.hpp"
+#include "modules/schedules/schedule_service.hpp"
+#include "modules/webhooks/webhook_controller.hpp"
+#include "modules/webhooks/webhook_repository.hpp"
+#include "modules/webhooks/webhook_service.hpp"
+#include "modules/workers/event_consumers.hpp"
+#include "modules/workers/outbox_relay.hpp"
+#include "modules/workers/schedule_runner.hpp"
+#include "modules/workers/worker_controller.hpp"
+#include "realtime/sse_controller.hpp"
+#include "realtime/sse_hub.hpp"
 
 using namespace drogon;
 using namespace lockstep::config;
@@ -60,7 +72,7 @@ namespace {
         response->addHeader(
             "Access-Control-Allow-Headers",
             "Authorization, Content-Type, Idempotency-Key, X-Device-Signature, X-Timestamp, "
-            "X-Transaction-Pin");
+            "X-Transaction-Pin, X-Worker-Secret");
         response->addHeader("Access-Control-Max-Age", "600");
         response->addHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
         return response;
@@ -127,13 +139,44 @@ int main() {
         std::make_shared<std::shared_ptr<lockstep::lending::LendingService>>();
     auto budget_service =
         std::make_shared<std::shared_ptr<lockstep::budgeting::BudgetService>>();
+    auto webhook_service =
+        std::make_shared<std::shared_ptr<lockstep::webhooks::WebhookService>>();
+    auto schedule_service =
+        std::make_shared<std::shared_ptr<lockstep::schedules::ScheduleService>>();
+    auto outbox_relay =
+        std::make_shared<std::shared_ptr<lockstep::workers::OutboxRelay>>();
+    auto schedule_runner =
+        std::make_shared<std::shared_ptr<lockstep::workers::ScheduleRunner>>();
+    auto event_consumers =
+        std::make_shared<std::shared_ptr<lockstep::workers::EventConsumers>>();
+    auto sse_hub = std::make_shared<lockstep::realtime::SseHub>();
+    const std::string worker_secret = getEnvOr("WORKER_SECRET", "");
+
     app().registerController(
         std::make_shared<lockstep::shortener::LinkController>(link_service));
     app().registerController(
         std::make_shared<lockstep::lending::LendingController>(lending_service));
     app().registerController(
         std::make_shared<lockstep::budgeting::BudgetController>(budget_service));
-    app().registerBeginningAdvice([link_service, lending_service, budget_service, ledger_service] {
+    app().registerController(std::make_shared<lockstep::realtime::SseController>(sse_hub));
+    app().registerController(
+        std::make_shared<lockstep::webhooks::WebhookController>(webhook_service));
+    app().registerController(
+        std::make_shared<lockstep::schedules::ScheduleController>(schedule_service));
+    app().registerController(std::make_shared<lockstep::workers::WorkerController>(
+        outbox_relay, schedule_runner, event_consumers, worker_secret));
+    app().registerBeginningAdvice([
+        link_service,
+        lending_service,
+        budget_service,
+        webhook_service,
+        schedule_service,
+        outbox_relay,
+        schedule_runner,
+        event_consumers,
+        sse_hub,
+        ledger_service
+    ] {
         auto db_client = app().getDbClient("primary");
         auto redis_client = app().getRedisClient("default");
         auto link_repo = std::make_shared<lockstep::shortener::LinkRepository>(db_client);
@@ -153,6 +196,25 @@ int main() {
         auto budget_repo = std::make_shared<lockstep::budgeting::BudgetRepository>(db_client);
         *budget_service =
             std::make_shared<lockstep::budgeting::BudgetService>(budget_repo);
+
+        auto webhook_repo = std::make_shared<lockstep::webhooks::WebhookRepository>(db_client);
+        *webhook_service =
+            std::make_shared<lockstep::webhooks::WebhookService>(webhook_repo);
+
+        auto schedule_repo = std::make_shared<lockstep::schedules::ScheduleRepository>(db_client);
+        *schedule_service =
+            std::make_shared<lockstep::schedules::ScheduleService>(schedule_repo);
+
+        *event_consumers = std::make_shared<lockstep::workers::EventConsumers>(
+            *budget_service, *webhook_service, sse_hub);
+        *outbox_relay = std::make_shared<lockstep::workers::OutboxRelay>(
+            db_client, *event_consumers);
+        *schedule_runner = std::make_shared<lockstep::workers::ScheduleRunner>(
+            schedule_repo, ledger_service);
+
+        app().getLoop()->runEvery(25.0, [sse_hub] {
+            sse_hub->broadcast_heartbeat();
+        });
     });
 
     // 5. Health check endpoint
