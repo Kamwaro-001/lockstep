@@ -8,6 +8,9 @@
 #include "modules/budgeting/budget_controller.hpp"
 #include "modules/budgeting/budget_repository.hpp"
 #include "modules/budgeting/budget_service.hpp"
+#include "modules/goals/goal_controller.hpp"
+#include "modules/goals/goal_repository.hpp"
+#include "modules/goals/goal_service.hpp"
 #include "modules/lending/lending_controller.hpp"
 #include "modules/lending/lending_repository.hpp"
 #include "modules/lending/lending_service.hpp"
@@ -139,6 +142,8 @@ int main() {
         std::make_shared<std::shared_ptr<lockstep::lending::LendingService>>();
     auto budget_service =
         std::make_shared<std::shared_ptr<lockstep::budgeting::BudgetService>>();
+    auto goal_service =
+        std::make_shared<std::shared_ptr<lockstep::goals::GoalService>>();
     auto webhook_service =
         std::make_shared<std::shared_ptr<lockstep::webhooks::WebhookService>>();
     auto schedule_service =
@@ -158,6 +163,8 @@ int main() {
         std::make_shared<lockstep::lending::LendingController>(lending_service));
     app().registerController(
         std::make_shared<lockstep::budgeting::BudgetController>(budget_service));
+    app().registerController(
+        std::make_shared<lockstep::goals::GoalController>(goal_service));
     app().registerController(std::make_shared<lockstep::realtime::SseController>(sse_hub));
     app().registerController(
         std::make_shared<lockstep::webhooks::WebhookController>(webhook_service));
@@ -169,6 +176,7 @@ int main() {
         link_service,
         lending_service,
         budget_service,
+        goal_service,
         webhook_service,
         schedule_service,
         outbox_relay,
@@ -196,6 +204,9 @@ int main() {
         auto budget_repo = std::make_shared<lockstep::budgeting::BudgetRepository>(db_client);
         *budget_service =
             std::make_shared<lockstep::budgeting::BudgetService>(budget_repo);
+        auto goal_repo = std::make_shared<lockstep::goals::GoalRepository>(db_client);
+        *goal_service =
+            std::make_shared<lockstep::goals::GoalService>(goal_repo, ledger_service);
 
         auto webhook_repo = std::make_shared<lockstep::webhooks::WebhookRepository>(db_client);
         *webhook_service =

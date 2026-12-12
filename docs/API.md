@@ -32,6 +32,12 @@ The local server listens at `http://localhost:8080`.
 | `GET` | `/v1/budgets` | List budgets; optionally filter with `?period=YYYY-MM` | Bearer JWT + device signature |
 | `GET` | `/v1/budgets/{id}` | Get a budget and its spending progress | Bearer JWT + device signature |
 | `DELETE` | `/v1/budgets/{id}` | Delete one of the caller's budgets | Bearer JWT + device signature |
+| `POST` | `/v1/goals` | Create a savings goal and dedicated vault | Bearer JWT + device signature + idempotency key |
+| `GET` | `/v1/goals` | List goals; optionally filter with `?status=ACTIVE` | Bearer JWT + device signature |
+| `GET` | `/v1/goals/{id}` | Get a goal and live savings progress | Bearer JWT + device signature |
+| `POST` | `/v1/goals/{id}/contribute` | Transfer funds into a goal vault | Bearer JWT + device signature + PIN + idempotency key |
+| `POST` | `/v1/goals/{id}/withdraw` | Transfer funds out of a goal vault | Bearer JWT + device signature + PIN + idempotency key |
+| `POST` | `/v1/goals/{id}/cancel` | Cancel a goal after withdrawing its balance | Bearer JWT + device signature + idempotency key |
 | `GET` | `/v1/stream` | Receive authenticated server-sent events | Bearer JWT + device signature |
 | `POST` | `/v1/webhooks` | Register a webhook endpoint | Bearer JWT + device signature + idempotency key |
 | `GET` | `/v1/webhooks` | List the caller's webhook endpoints | Bearer JWT + device signature |
@@ -707,6 +713,73 @@ schedule is paused and `last_error` is recorded. Each execution uses a
 deterministic idempotency key and bypasses the interactive PIN check only
 inside the trusted worker, because creating the schedule was the user's
 authorization.
+
+## Savings goals
+
+Creating a goal provisions a dedicated `VAULT` account and links it to the
+goal. `target_minor` must be positive, `currency` defaults to `KES`, and
+`target_date` is optional (`YYYY-MM-DD`). Goal balances are read live from the
+vault ledger account. The vault is named "Savings goal vault" in the account
+list; use `vault_account_id` to identify it.
+
+Create a goal with an idempotency key:
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/goals",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "f40f21fd-6947-4565-86aa-905da63233ca",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "name": "Emergency fund",
+    "target_minor": 5000000,
+    "currency": "KES",
+    "target_date": "2027-12-31"
+  }
+}
+```
+
+Sign `POST:/v1/goals:<TIMESTAMP>`. The response contains `saved_minor`,
+`remaining_minor`, and `percent_complete` alongside the goal fields.
+`GET /v1/goals?status=ACTIVE` filters by `ACTIVE`, `COMPLETED`, or `CANCELLED`;
+omitting `status` lists all goals.
+
+Contributions and withdrawals transfer through the ledger and require both an
+`Idempotency-Key` and `X-Transaction-Pin`. Contributions default to the user's
+active `MAIN` account in the goal currency; withdrawals default back to that
+account. An optional `source_account_id` or `destination_account_id` selects a
+different caller-owned active account in the matching currency.
+
+```json
+{
+  "method": "POST",
+  "url": "http://localhost:8080/v1/goals/<GOAL_UUID>/contribute",
+  "headers": {
+    "Authorization": "Bearer <ACCESS_TOKEN>",
+    "X-Timestamp": "<TIMESTAMP>",
+    "X-Device-Signature": "<64-character-lowercase-HMAC-hex>",
+    "Idempotency-Key": "b86a0d4c-d9c8-46ae-b825-5a15283c3fb8",
+    "X-Transaction-Pin": "<TRANSACTION_PIN>",
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "amount_minor": 250000
+  }
+}
+```
+
+Sign the concrete request path, for example
+`POST:/v1/goals/<GOAL_UUID>/contribute:<TIMESTAMP>`. Reaching the target
+automatically marks an active goal `COMPLETED`; withdrawing below target
+reopens a completed goal as `ACTIVE`. These transitions also run on all ledger
+balance updates, including scheduled transfers into a goal vault. A cancelled goal cannot receive
+contributions. To cancel a goal, first withdraw its entire balance, then call
+`POST /v1/goals/<GOAL_UUID>/cancel` with an idempotency key and no body.
 
 ## Webhooks
 

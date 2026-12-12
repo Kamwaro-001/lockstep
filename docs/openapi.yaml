@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     HTTP API for authentication, accounts, transfers, ledger entries, lending,
-    bill splits, and payment links. Amounts are expressed in minor currency
+    savings goals, bill splits, and payment links. Amounts are expressed in minor currency
     units (for example, 85000 KES is formatted as KES 850.00).
 servers:
   - url: http://localhost:8080
@@ -17,6 +17,7 @@ tags:
   - name: Lending
   - name: Tags
   - name: Budgets
+  - name: Savings Goals
   - name: Live Events
   - name: Webhooks
   - name: Schedules
@@ -1420,6 +1421,237 @@ paths:
         "204":
           description: Budget deleted
 
+  /v1/goals:
+    post:
+      tags: [Savings Goals]
+      summary: Create a savings goal and its dedicated VAULT account
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSavingsGoalRequest"
+      responses:
+        "201":
+          description: Goal created with live vault balance and progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavingsGoal"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    get:
+      tags: [Savings Goals]
+      summary: List the caller's savings goals
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ACTIVE, COMPLETED, CANCELLED]
+      responses:
+        "200":
+          description: Savings goals with live vault balances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [goals]
+                properties:
+                  goals:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SavingsGoal"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/goals/{id}:
+    get:
+      tags: [Savings Goals]
+      summary: Get a savings goal and its live progress
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Savings goal details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavingsGoal"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Goal was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/goals/{id}/contribute:
+    post:
+      tags: [Savings Goals]
+      summary: Transfer money from an account into the goal vault
+      description: Defaults to the caller's active MAIN account in the goal currency.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/TransactionPin"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoveSavingsGoalFundsRequest"
+      responses:
+        "200":
+          description: Contribution posted; goal may be marked COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavingsGoalTransferResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Source account is not owned by the caller or currency differs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Goal or MAIN account was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Goal is cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/goals/{id}/withdraw:
+    post:
+      tags: [Savings Goals]
+      summary: Transfer money from the goal vault to another account
+      description: Defaults to the caller's active MAIN account in the goal currency.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/TransactionPin"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MoveSavingsGoalFundsRequest"
+      responses:
+        "200":
+          description: Withdrawal posted; a completed goal may reopen as ACTIVE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavingsGoalTransferResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Destination account is not owned by the caller or currency differs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Goal or MAIN account was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/goals/{id}/cancel:
+    post:
+      tags: [Savings Goals]
+      summary: Cancel an empty savings goal
+      description: All funds must be withdrawn from the goal vault before cancellation.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DeviceSignature"
+        - $ref: "#/components/parameters/DeviceTimestamp"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Goal marked CANCELLED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavingsGoal"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Goal was not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Goal is already cancelled or still has funds
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /v1/stream:
     get:
       tags: [Live Events]
@@ -2636,6 +2868,114 @@ components:
         updated_at:
           type: string
           format: date-time
+    CreateSavingsGoalRequest:
+      type: object
+      required: [name, target_minor]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        target_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+          default: KES
+        target_date:
+          type: [string, "null"]
+          format: date
+    MoveSavingsGoalFundsRequest:
+      type: object
+      required: [amount_minor]
+      properties:
+        amount_minor:
+          type: integer
+          format: int64
+          minimum: 1
+        source_account_id:
+          type: string
+          format: uuid
+          description: Optional contribution source; defaults to the MAIN account.
+        destination_account_id:
+          type: string
+          format: uuid
+          description: Optional withdrawal destination; defaults to the MAIN account.
+    SavingsGoal:
+      type: object
+      required:
+        - id
+        - user_id
+        - vault_account_id
+        - name
+        - target_minor
+        - saved_minor
+        - remaining_minor
+        - percent_complete
+        - currency
+        - target_date
+        - status
+        - completed_at
+        - cancelled_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        vault_account_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 120
+        target_minor:
+          type: integer
+          format: int64
+        saved_minor:
+          type: integer
+          format: int64
+        remaining_minor:
+          type: integer
+          format: int64
+        percent_complete:
+          type: number
+          format: double
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        target_date:
+          type: [string, "null"]
+          format: date
+        status:
+          type: string
+          enum: [ACTIVE, COMPLETED, CANCELLED]
+        completed_at:
+          type: [string, "null"]
+          format: date-time
+        cancelled_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    SavingsGoalTransferResponse:
+      allOf:
+        - $ref: "#/components/schemas/SavingsGoal"
+        - type: object
+          required: [transaction_id]
+          properties:
+            transaction_id:
+              type: string
+              format: uuid
     BudgetAlert:
       type: object
       required:

@@ -64,6 +64,12 @@ add_executable(${PROJECT_NAME}
         src/modules/schedules/schedule_service.cc
         src/modules/schedules/schedule_controller.hpp
         src/modules/schedules/schedule_controller.cc
+        src/modules/goals/goal_repository.hpp
+        src/modules/goals/goal_repository.cc
+        src/modules/goals/goal_service.hpp
+        src/modules/goals/goal_service.cc
+        src/modules/goals/goal_controller.hpp
+        src/modules/goals/goal_controller.cc
         src/modules/workers/event_consumers.cc
         src/modules/workers/outbox_relay.cc
         src/modules/workers/schedule_runner.cc
