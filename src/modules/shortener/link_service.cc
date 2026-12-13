@@ -87,7 +87,7 @@ namespace lockstep::shortener {
     }
 
     std::string LinkService::cache_key(const std::string &code) {
-        return "link:code:" + code;
+        return "lockstep:link:code:" + code;
     }
 
     void LinkService::write_link_cache(const PaymentLinkRecord &link) {

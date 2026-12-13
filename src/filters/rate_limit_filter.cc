@@ -58,7 +58,7 @@ namespace lockstep::filters {
         const long long window_bucket = now_sec / kWindowSeconds;
 
         const std::string redis_key =
-                "rl:" + req->path() + ":" + identity + ":" + std::to_string(window_bucket);
+                "lockstep:rl:" + req->path() + ":" + identity + ":" + std::to_string(window_bucket);
 
         try {
             auto redis = app().getRedisClient("default");

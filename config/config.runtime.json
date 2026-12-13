@@ -1,0 +1,10 @@
+{
+  "listeners": [],
+  "app": {
+    "number_of_threads": 2,
+    "log": {
+      "log_level": "INFO",
+      "display_local_time": false
+    }
+  }
+}

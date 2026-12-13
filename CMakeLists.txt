@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Drogon CONFIG REQUIRED)
+find_package(PostgreSQL REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(jwt-cpp CONFIG REQUIRED)
 
@@ -83,6 +84,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
         Drogon::Drogon
+        PostgreSQL::PostgreSQL
         OpenSSL::SSL
         OpenSSL::Crypto
         jwt-cpp::jwt-cpp

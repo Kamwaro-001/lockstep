@@ -1,8 +1,11 @@
-#include <algorithm>
-#include <array>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <drogon/drogon.h>
+#include <drogon/orm/DbConfig.h>
 #include <json/json.h>
+#include <libpq-fe.h>
 #include "common/env.hpp"
 #include "modules/ledger/ledger_service.hpp"
 #include "modules/budgeting/budget_controller.hpp"
@@ -32,13 +35,98 @@ using namespace drogon;
 using namespace lockstep::config;
 
 namespace {
-    constexpr std::array<std::string_view, 1> kAllowedOrigins{
-        "http://localhost:4200"
-    };
+    drogon::orm::PostgresConfig postgresConfigFromEnvironment() {
+        drogon::orm::PostgresConfig config{};
+        const int poolSize = getEnvIntOr("DB_POOL_SIZE", 4);
+        if (poolSize < 1) {
+            throw std::runtime_error("DB_POOL_SIZE must be greater than zero");
+        }
+        config.connectionNumber = static_cast<size_t>(poolSize);
+        config.name = "primary";
+        config.isFast = false;
+        config.characterSet = "utf8";
+        config.timeout = 10.0;
+        config.autoBatch = false;
+
+        const std::string databaseUrl = getEnvOr("DATABASE_URL", "");
+        if (databaseUrl.empty()) {
+            config.host = getEnvOr("DB_HOST", "127.0.0.1");
+            const int port = getEnvIntOr("DB_PORT", 5432);
+            if (port < 1 || port > 65535) {
+                throw std::runtime_error("DB_PORT must be between 1 and 65535");
+            }
+            config.port = static_cast<unsigned short>(port);
+            config.databaseName = getEnvOr("DB_NAME", "wallet_db");
+            config.username = getEnvOr("DB_USER", "wallet_user");
+            config.password = requireEnv("DB_PASSWORD");
+            return config;
+        }
+
+        if (!databaseUrl.starts_with("postgres://") &&
+            !databaseUrl.starts_with("postgresql://")) {
+            throw std::runtime_error("DATABASE_URL must be a PostgreSQL URL");
+        }
+
+        char *parseError = nullptr;
+        auto *rawOptions = PQconninfoParse(databaseUrl.c_str(), &parseError);
+        if (parseError != nullptr) {
+            PQfreemem(parseError);
+        }
+        if (rawOptions == nullptr) {
+            throw std::runtime_error("DATABASE_URL is not a valid PostgreSQL URL");
+        }
+        std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)> options(
+            rawOptions, &PQconninfoFree);
+
+        for (auto *option = options.get(); option->keyword != nullptr; ++option) {
+            if (option->val == nullptr) {
+                continue;
+            }
+            const std::string key(option->keyword);
+            const std::string value(option->val);
+            if (key == "host") {
+                config.host = value;
+            } else if (key == "port") {
+                try {
+                    std::size_t parsed = 0;
+                    const int port = std::stoi(value, &parsed);
+                    if (parsed != value.size() || port < 1 || port > 65535) {
+                        throw std::runtime_error("invalid port");
+                    }
+                    config.port = static_cast<unsigned short>(port);
+                } catch (const std::exception &) {
+                    throw std::runtime_error("DATABASE_URL has an invalid PostgreSQL port");
+                }
+            } else if (key == "dbname") {
+                config.databaseName = value;
+            } else if (key == "user") {
+                config.username = value;
+            } else if (key == "password") {
+                config.password = value;
+            } else if (key == "sslmode") {
+                if (setenv("PGSSLMODE", value.c_str(), 1) != 0) {
+                    throw std::runtime_error("Unable to apply DATABASE_URL sslmode");
+                }
+            } else if (key == "channel_binding") {
+                if (setenv("PGCHANNELBINDING", value.c_str(), 1) != 0) {
+                    throw std::runtime_error("Unable to apply DATABASE_URL channel_binding");
+                }
+            }
+        }
+
+        if (config.host.empty() || config.databaseName.empty() ||
+            config.username.empty() || config.password.empty()) {
+            throw std::runtime_error(
+                "DATABASE_URL must include a host, database, username, and password");
+        }
+        if (config.port == 0) {
+            config.port = 5432;
+        }
+        return config;
+    }
 
     bool isAllowedOrigin(std::string_view origin) {
-        return std::find(kAllowedOrigins.begin(), kAllowedOrigins.end(), origin) !=
-               kAllowedOrigins.end();
+        return origin == getEnvOr("CORS_ALLOWED_ORIGIN", "http://localhost:4200");
     }
 
     void addCorsHeaders(const std::string &origin, const HttpResponsePtr &response) {
@@ -86,7 +174,12 @@ int main() {
     loadDotEnv();
 
     // 1. Load non-secret runtime settings (port, threads, log level)
-    app().loadConfigFile("config.dev.json");
+    app().loadConfigFile(getEnvOr("DROGON_CONFIG", "config.dev.json"));
+    const int port = getEnvIntOr("PORT", 8080);
+    if (port < 1 || port > 65535) {
+        throw std::runtime_error("PORT must be between 1 and 65535");
+    }
+    app().addListener("0.0.0.0", static_cast<unsigned short>(port));
 
     app().registerSyncAdvice(handleCorsPreflight);
     app().registerPreSendingAdvice([](const HttpRequestPtr &request, const HttpResponsePtr &response) {
@@ -100,28 +193,8 @@ int main() {
     // 2. Inject JWT secret from environment (fail fast if missing)
     app().getCustomConfig().get("JWT_SECRET", "default") = requireEnv("JWT_SECRET");
 
-    // 3. Register PostgreSQL pool ("primary") from environment
-    const std::string pg_conn =
-            "host=" + getEnvOr("DB_HOST", "127.0.0.1") +
-            " port=" + getEnvOr("DB_PORT", "5432") +
-            " dbname=" + getEnvOr("DB_NAME", "wallet_db") +
-            " user=" + getEnvOr("DB_USER", "wallet_user") +
-            " password=" + requireEnv("DB_PASSWORD");
-
-    app().createDbClient(
-        "postgresql",
-        getEnvOr("DB_HOST", "127.0.0.1"),
-        static_cast<unsigned short>(getEnvIntOr("DB_PORT", 5432)),
-        getEnvOr("DB_NAME", "wallet_db"),
-        getEnvOr("DB_USER", "wallet_user"),
-        requireEnv("DB_PASSWORD"),
-        getEnvIntOr("DB_POOL_SIZE", 4), // number of connections
-        "", // filename (unused for Postgres)
-        "primary", // client name used by getDbClient("primary")
-        false, // isFast
-        "utf8", // characterSet
-        10.0 // timeout (seconds)
-    );
+    // 3. Register PostgreSQL pool ("primary") from Neon DATABASE_URL or DB_* settings
+    app().addDbClient(drogon::orm::DbConfig{postgresConfigFromEnvironment()});
 
     // 4. Register Redis pool ("default") from environment
     app().createRedisClient(
@@ -132,7 +205,8 @@ int main() {
         getEnvIntOr("REDIS_POOL_SIZE", 2),
         false, // isFast
         5.0, // timeout (seconds)
-        static_cast<unsigned int>(getEnvIntOr("REDIS_DB", 0))
+        static_cast<unsigned int>(getEnvIntOr("REDIS_DB", 0)),
+        getEnvOr("REDIS_USER", "")
     );
 
     auto ledger_service = std::make_shared<lockstep::ledger::LedgerService>();
@@ -257,7 +331,7 @@ int main() {
         },
         {Get});
 
-    LOG_INFO << "Lockstep listening on http://0.0.0.0:8080";
+    LOG_INFO << "Lockstep listening on http://0.0.0.0:" << port;
     app().run();
     return 0;
 }
