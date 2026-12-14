@@ -1,0 +1,4 @@
+# Keep local credentials, generated output, and developer dependencies out of Cloud Build uploads.
+.git/
+#!include:.gitignore
+#!include:.dockerignore

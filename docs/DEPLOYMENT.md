@@ -113,7 +113,7 @@ The `lockstep-frontend` repository now contains a Pages Function in `functions/[
 
 1. In Cloudflare, create a **Pages** project connected to the `lockstep-frontend` repository.
 2. Set the build command to `npm run build`, the build output directory to `dist/lockstep-frontend`, and the Node version to 22. (This is the output path reported by the current Angular 22 build.)
-3. Add `WALLET_ENGINE_URL` as a **Production** environment variable with the Cloud Run service URL printed by the deploy command. Do not add a trailing path. Add it to Preview too only if preview deployments should call production data.
+3. Add `LOCKSTEP_BACKEND_URL` as a **Production** environment variable with the Cloud Run service URL printed by the deploy command. Do not add a trailing path. Add it to Preview too only if preview deployments should call production data.
 4. Deploy the project, attach your domain (for example, `lockstep.example.com`), and wait for the domain’s TLS certificate to become active.
 5. Update the Cloud Run `SHORT_BASE_URL`, `CHECKOUT_SPA_BASE_URL`, and `CORS_ALLOWED_ORIGIN` values to that exact domain if you used a temporary domain in the initial deployment, then redeploy/update the service.
 
