@@ -107,17 +107,24 @@ Cloud Run injects `PORT`; the backend now binds to that port on `0.0.0.0`. After
 
 `/health` currently returns HTTP 200 even when a dependency reports an error in its JSON body, so inspect both dependency fields rather than relying only on the status code.
 
-## 4. Deploy the Angular site and proxy
+## 4. Deploy the Angular site and proxy on Cloudflare Workers
 
-The `lockstep-frontend` repository now contains a Pages Function in `functions/[[path]].js`. It forwards only `/v1/*` and `/p/*` to the backend, streams responses, preserves request headers needed for device signatures, and passes other requests to the static site.
+The `lockstep-frontend` repository uses a standard Cloudflare Worker (`worker.js`) with Workers Static Assets, configured by `wrangler.jsonc`. The Worker proxies `/v1/*` and `/p/*` to Cloud Run and sends other requests to Angular's static assets. SPA history fallback is configured in Wrangler's assets settings; this deployment does not use Pages Functions.
 
-1. In Cloudflare, create a **Pages** project connected to the `lockstep-frontend` repository.
-2. Set the build command to `npm run build`, the build output directory to `dist/lockstep-frontend`, and the Node version to 22. (This is the output path reported by the current Angular 22 build.)
-3. Add `LOCKSTEP_BACKEND_URL` as a **Production** environment variable with the Cloud Run service URL printed by the deploy command. Do not add a trailing path. Add it to Preview too only if preview deployments should call production data.
-4. Deploy the project, attach your domain (for example, `lockstep.example.com`), and wait for the domain’s TLS certificate to become active.
-5. Update the Cloud Run `SHORT_BASE_URL`, `CHECKOUT_SPA_BASE_URL`, and `CORS_ALLOWED_ORIGIN` values to that exact domain if you used a temporary domain in the initial deployment, then redeploy/update the service.
+From the `lockstep-frontend` repository root:
 
-The frontend uses relative `/v1/...` and `/p/...` paths, so no API URL needs to be compiled into Angular. `public/_redirects` provides SPA history fallback and `public/_headers` sets manifest and HTML caching. This project currently has a web app manifest but does not configure Angular’s service worker/offline caching; the headers alone do not add offline support.
+```sh
+npm ci
+npm run build
+npx wrangler login
+npx wrangler deploy
+```
+
+The Angular build output is `dist/` (the `browser` output path is `.`). Wrangler uploads that directory as the `ASSETS` binding. Set `LOCKSTEP_BACKEND_URL` in the Cloudflare Worker’s **Settings → Variables and Secrets** to the Cloud Run service origin, for example `https://YOUR_CLOUD_RUN_URL`, with no path. `keep_vars` in `wrangler.jsonc` preserves dashboard-managed variables during Wrangler deployments. The variable must be available to the production Worker.
+
+After deployment, add the production hostname (for example, `lockstep.example.com`) to the Worker under **Settings → Domains & Routes** as a custom domain. Update the Cloud Run `SHORT_BASE_URL`, `CHECKOUT_SPA_BASE_URL`, and `CORS_ALLOWED_ORIGIN` values to that exact frontend domain if they differ, then redeploy/update the service.
+
+The frontend uses relative `/v1/...` and `/p/...` paths, so no API URL is compiled into Angular. The static asset configuration sends API and payment-link prefixes through the Worker before asset lookup and uses Angular's `index.html` for client-side route fallback. This project has a web app manifest but does not configure Angular’s service worker/offline caching.
 
 ## 5. Schedule background workers
 
